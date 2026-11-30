@@ -12997,14 +12997,182 @@ async function confirmApplyCopyTo() {
 // -------------------------------------------------------------
 // IMPORT PROFILE / PRESETS MODAL
 // -------------------------------------------------------------
+function escapeImportHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function analyzeImportText(rawText, appendNoOverwrite) {
+  const text = String(rawText || '').trim();
+  if (!text) return { kind: 'empty' };
+
+  const inspectBackup = (parsedObj, sourceType) => {
+    const rawList = Array.isArray(parsedObj.profiles) ? parsedObj.profiles : [];
+    const existingList = Array.isArray(currentProfiles) ? currentProfiles : [];
+    const usedNamesLower = new Set(
+      existingList.map(p => String((p && p.name) || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const credsObj = (parsedObj.credentials && typeof parsedObj.credentials === 'object') ? parsedObj.credentials : {};
+    let validCount = 0;
+    let credCount = 0;
+    let duplicateCount = 0;
+    const sampleRenames = [];
+
+    for (let i = 0; i < rawList.length; i++) {
+      const item = rawList[i];
+      if (!item || typeof item !== 'object') continue;
+      const base = (item.profile && typeof item.profile === 'object') ? item.profile : item;
+      const origId = String(base.id || item.id || item.profileId || '').trim();
+      const username = String(item.username || item.account || base.account || base.username || (origId && credsObj[origId] && credsObj[origId].username) || '').trim();
+      const password = String(item.password || (origId && credsObj[origId] && credsObj[origId].password) || '').trim();
+      const charName = String(item.characterName || base.lastCharName || '').trim();
+      const rawName = String(item.name || base.name || origId || `Client ${i + 1}`).trim();
+      if (!username && !charName && !password && !base.botConfig && !base.planId && !base.autoRegister && /^Client \d+$/i.test(rawName)) {
+        continue;
+      }
+      validCount++;
+      if (password) credCount++;
+      const lower = rawName.toLowerCase();
+      if (usedNamesLower.has(lower)) {
+        duplicateCount++;
+        let cand = `${rawName} copy`;
+        let suffix = 2;
+        while (usedNamesLower.has(cand.toLowerCase())) {
+          cand = `${rawName} copy ${suffix++}`;
+        }
+        usedNamesLower.add(cand.toLowerCase());
+        if (sampleRenames.length < 3) {
+          sampleRenames.push(`${rawName} → ${cand}`);
+        }
+      } else {
+        usedNamesLower.add(lower);
+      }
+    }
+
+    return {
+      kind: 'client_backup',
+      source: sourceType,
+      parsed: parsedObj,
+      count: validCount,
+      credCount,
+      duplicateCount,
+      sampleRenames,
+      machineName: String(parsedObj.machineName || '').trim()
+    };
+  };
+
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.format === 'pmhee-aetheria-profile-backup-v1' || (Array.isArray(parsed.profiles) && !parsed.presets)) {
+        return inspectBackup(parsed, 'json');
+      }
+      const presetCount = Array.isArray(parsed)
+        ? parsed.length
+        : (Array.isArray(parsed.presets) ? parsed.presets.length : 1);
+      return { kind: 'preset', parsed, count: presetCount };
+    }
+  } catch (_) {
+    const txtBackup = parseCredentialsTxtToBackup(text, { appendNoOverwrite: !!appendNoOverwrite });
+    if (txtBackup && Array.isArray(txtBackup.profiles) && txtBackup.profiles.length > 0) {
+      return inspectBackup(txtBackup, 'txt');
+    }
+  }
+  return { kind: 'invalid' };
+}
+
+function updateImportPreviewUI() {
+  const textarea = document.getElementById('import-json-textarea');
+  const appendCb = document.getElementById('import-append-no-overwrite');
+  const appendBox = document.getElementById('import-append-options');
+  const presetNameGroup = document.getElementById('import-preset-name-group');
+  const banner = document.getElementById('import-detect-banner');
+  const submitBtn = document.getElementById('import-modal-submit-btn');
+
+  const appendNoOverwrite = !!(appendCb && appendCb.checked);
+  const info = analyzeImportText(textarea ? textarea.value : '', appendNoOverwrite);
+
+  if (info.kind === 'empty') {
+    if (appendBox) appendBox.style.display = 'block';
+    if (presetNameGroup) presetNameGroup.style.display = 'none';
+    if (banner) banner.style.display = 'none';
+    if (submitBtn) submitBtn.innerHTML = '📥 นำเข้าโปรไฟล์เข้าเครื่องนี้';
+    return info;
+  }
+
+  if (info.kind === 'client_backup') {
+    if (appendBox) appendBox.style.display = 'block';
+    if (presetNameGroup) presetNameGroup.style.display = 'none';
+    if (banner) {
+      banner.style.display = 'block';
+      const srcLabel = info.source === 'txt' ? 'ไฟล์รหัส (.txt)' : 'ไฟล์โปรไฟล์ Client (.json)';
+      const fromMachine = info.machineName ? ` จากเครื่อง <strong>${escapeImportHtml(info.machineName)}</strong>` : '';
+      if (appendNoOverwrite) {
+        banner.style.background = 'rgba(14, 165, 233, 0.12)';
+        banner.style.border = '1px solid rgba(56, 189, 248, 0.42)';
+        banner.style.color = '#e0f2fe';
+        const dupHtml = info.duplicateCount > 0
+          ? `<div style="margin-top: 4px; color: #fde68a;">📝 พบชื่อซ้ำกับเครื่องนี้ <strong>${info.duplicateCount} จอ</strong> — จะเปลี่ยนชื่อเติม <strong>"copy"</strong> ด้านหลังให้อัตโนมัติ (${escapeImportHtml(info.sampleRenames.join(', '))}${info.duplicateCount > info.sampleRenames.length ? ', ...' : ''}) โดยไม่ทับจอเดิม</div>`
+          : `<div style="margin-top: 4px; color: #86efac;">✅ ไม่มีชื่อซ้ำกับจอที่มีอยู่ในเครื่องนี้ — จะเพิ่มต่อท้ายจอเดิมทั้งหมด</div>`;
+        banner.innerHTML = `<div>📦 ตรวจพบ${srcLabel}${fromMachine}: <strong>${info.count} จอ</strong> (พร้อมรหัสผ่าน ${info.credCount} จอ)</div>${dupHtml}`;
+      } else {
+        banner.style.background = 'rgba(245, 158, 11, 0.14)';
+        banner.style.border = '1px solid rgba(251, 191, 36, 0.48)';
+        banner.style.color = '#fef3c7';
+        banner.innerHTML = `<div>⚠️ โหมดกู้คืนทับโปรไฟล์เดิม: พบ <strong>${info.count} จอ</strong> (รหัสผ่าน ${info.credCount} จอ) — จอที่มี ID ตรงกันจะถูกอัปเดตทับ (แนะนำติ๊ก <strong>"เพิ่มต่อท้ายจอเดิม"</strong> ถ้าย้ายจากอีกเครื่อง)</div>`;
+      }
+    }
+    if (submitBtn) {
+      submitBtn.innerHTML = appendNoOverwrite
+        ? `📥 เพิ่มโปรไฟล์เข้าเครื่องนี้ (${info.count} จอ)`
+        : `🔄 กู้คืน/นำเข้าโปรไฟล์ (${info.count} จอ)`;
+    }
+    return info;
+  }
+
+  if (info.kind === 'preset') {
+    if (appendBox) appendBox.style.display = 'none';
+    if (presetNameGroup) presetNameGroup.style.display = 'block';
+    if (banner) {
+      banner.style.display = 'block';
+      banner.style.background = 'rgba(139, 92, 246, 0.14)';
+      banner.style.border = '1px solid rgba(167, 139, 250, 0.45)';
+      banner.style.color = '#ede9fe';
+      banner.innerHTML = `💾 ตรวจพบไฟล์ <strong>Save List (Preset กลยุทธ์ฟาร์ม)</strong> จำนวน <strong>${info.count} รายการ</strong> — จะถูกบันทึกเข้าคลัง Save List ส่วนกลาง (ไม่เพิ่มจอ Client)`;
+    }
+    if (submitBtn) submitBtn.innerHTML = '💾 บันทึกเข้า Save List ส่วนกลาง';
+    return info;
+  }
+
+  // invalid
+  if (appendBox) appendBox.style.display = 'block';
+  if (presetNameGroup) presetNameGroup.style.display = 'none';
+  if (banner) {
+    banner.style.display = 'block';
+    banner.style.background = 'rgba(239, 68, 68, 0.13)';
+    banner.style.border = '1px solid rgba(248, 113, 113, 0.45)';
+    banner.style.color = '#fecaca';
+    banner.innerHTML = '⚠️ รูปแบบข้อมูลยังไม่ตรงกับไฟล์โปรไฟล์ (.json / .txt) หรือ Save List — กรุณาตรวจสอบไฟล์ที่เลือก';
+  }
+  if (submitBtn) submitBtn.innerHTML = '📥 นำเข้าโปรไฟล์เข้าเครื่องนี้';
+  return info;
+}
+
 function openImportProfileModal() {
   const nameInput = document.getElementById('import-preset-name');
   const textarea = document.getElementById('import-json-textarea');
   const fileInput = document.getElementById('import-file-input');
+  const appendCb = document.getElementById('import-append-no-overwrite');
 
   if (nameInput) nameInput.value = 'โปรไฟล์นำเข้าส่วนกลาง ' + (currentPresets.length + 1);
   if (textarea) textarea.value = '';
   if (fileInput) fileInput.value = '';
+  if (appendCb) appendCb.checked = true;
+
+  updateImportPreviewUI();
 
   const modal = document.getElementById('import-profile-modal');
   if (modal) modal.classList.add('active');
@@ -13019,8 +13187,10 @@ async function handleImportProfileSubmit(e) {
   e.preventDefault();
   const nameInput = document.getElementById('import-preset-name');
   const textarea = document.getElementById('import-json-textarea');
+  const appendCb = document.getElementById('import-append-no-overwrite');
+  const appendNoOverwrite = !!(appendCb && appendCb.checked);
   if (!textarea || !textarea.value.trim()) {
-    alert('กรุณาวางโค้ด JSON การตั้งค่าที่ต้องการนำเข้า');
+    alert('กรุณาเลือกไฟล์ .json / .txt หรือวางโค้ด JSON ที่ต้องการนำเข้า');
     return;
   }
 
@@ -13029,7 +13199,7 @@ async function handleImportProfileSubmit(e) {
   try {
     parsed = JSON.parse(rawInput);
   } catch (err) {
-    parsed = parseCredentialsTxtToBackup(rawInput);
+    parsed = parseCredentialsTxtToBackup(rawInput, { appendNoOverwrite });
     if (!parsed) {
       alert('รูปแบบ JSON หรือไฟล์รหัส .txt ไม่ถูกต้อง: ' + err.message);
       return;
@@ -13057,13 +13227,21 @@ async function handleImportProfileSubmit(e) {
       const resBackup = await fetch(`${API_BASE}/api/profiles/import-backup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(parsed)
+        body: JSON.stringify({ backup: parsed, appendNoOverwrite })
       });
       const resultBackup = await resBackup.json();
       if (resultBackup.success) {
-        alert(`🎉 กู้คืนโปรไฟล์สำเร็จ ${resultBackup.restoredProfiles || 0} จอ (พร้อม ID/Password ${resultBackup.restoredCredentials || 0} จอ) เรียบร้อยแล้ว!`);
+        if (resultBackup.appended) {
+          const renameNote = (resultBackup.renamedCount || 0) > 0
+            ? `\n📝 พบชื่อซ้ำ ${resultBackup.renamedCount} จอ — เปลี่ยนชื่อเติม "copy" ด้านหลังให้แล้ว (ไม่ทับจอเดิม)`
+            : '';
+          alert(`🎉 เพิ่มโปรไฟล์เข้าเครื่องนี้สำเร็จ ${resultBackup.restoredProfiles || 0} จอ!${renameNote}\n🔑 นำเข้า ID/Password สำเร็จ ${resultBackup.restoredCredentials || 0} จอ`);
+        } else {
+          alert(`🎉 กู้คืนโปรไฟล์สำเร็จ ${resultBackup.restoredProfiles || 0} จอ (พร้อม ID/Password ${resultBackup.restoredCredentials || 0} จอ) เรียบร้อยแล้ว!`);
+        }
         closeImportProfileModal();
         if (typeof fetchProfiles === 'function') fetchProfiles();
+        if (typeof fetchPlans === 'function') fetchPlans();
       } else {
         alert('นำเข้าไฟล์สำรองโปรไฟล์ไม่สำเร็จ: ' + (resultBackup.error || 'เกิดข้อผิดพลาด'));
       }
@@ -13171,10 +13349,108 @@ async function handleSaveClientPresetSubmit(e) {
 }
 
 // -------------------------------------------------------------
-// EXPORT & DELETE PRESETS
+// EXPORT & DELETE PRESETS / ALL CLIENT PROFILES
 // -------------------------------------------------------------
 function exportAllPresets() {
   window.location.href = `${API_BASE}/api/presets/export`;
+}
+
+function exportAllClientProfilesBackup() {
+  window.location.href = `${API_BASE}/api/profiles/export-backup?download=1`;
+}
+
+function closeExportProfileChoiceModal() {
+  const modal = document.getElementById('modal-export-profile-choice');
+  if (modal) modal.style.display = 'none';
+}
+
+function openExportProfileChoiceModal() {
+  let modal = document.getElementById('modal-export-profile-choice');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-export-profile-choice';
+    modal.style.cssText = 'display:none;position:fixed;inset:0;z-index:10000005;background:rgba(2,6,23,0.82);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:18px;';
+    modal.innerHTML = `
+      <div style="width:100%;max-width:520px;background:linear-gradient(155deg,#0f172a 0%,#131c31 100%);border:1px solid rgba(56,189,248,0.45);border-radius:16px;padding:20px 22px;box-shadow:0 26px 64px rgba(0,0,0,0.88),0 0 32px rgba(14,165,233,0.18);color:#f8fafc;display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.08);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:36px;height:36px;border-radius:10px;background:rgba(14,165,233,0.18);border:1px solid rgba(56,189,248,0.45);display:flex;align-items:center;justify-content:center;font-size:18px;">📤</div>
+            <div>
+              <div style="font-size:15.5px;font-weight:800;color:#f8fafc;">เลือกข้อมูลที่ต้องการ Export</div>
+              <div style="font-size:11.5px;color:#94a3b8;margin-top:1px;">แยกชัดเจนระหว่างย้ายโปรไฟล์ Client ทั้งหมดไปอีกเครื่อง กับส่งออก Save List</div>
+            </div>
+          </div>
+          <button type="button" id="btn-exp-prof-close" style="background:transparent;border:none;color:#94a3b8;font-size:18px;cursor:pointer;padding:4px 8px;">✕</button>
+        </div>
+
+        <div style="display:grid;gap:10px;">
+          <button type="button" id="btn-exp-all-clients-json" style="text-align:left;padding:14px 16px;border-radius:12px;background:linear-gradient(135deg,rgba(16,185,129,0.16),rgba(14,165,233,0.12));border:1px solid rgba(52,211,153,0.52);color:#f8fafc;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;font-family:inherit;transition:all 0.15s ease;">
+            <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+              <div style="font-size:14px;font-weight:800;color:#6ee7b7;display:flex;align-items:center;flex-wrap:wrap;gap:7px;">
+                <span>📦 Export โปรไฟล์ Client ทั้งหมดไปอีกเครื่อง (.json)</span>
+                <span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,0.28);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-weight:700;">แนะนำสำหรับย้ายเครื่อง</span>
+              </div>
+              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.4;">ส่งออกทุกจอในเครื่องนี้ครบชุด (รายชื่อจอ + ID/Password + แผนการเล่น + การตั้งค่าฟาร์ม/ขายของ) นำไฟล์ไปกด <strong>"📥 Import โปรไฟล์"</strong> ที่อีกเครื่องได้เลย โดยไม่ทับจอเดิม</div>
+            </div>
+            <span id="badge-exp-all-clients" style="flex-shrink:0;padding:4px 11px;border-radius:999px;background:rgba(16,185,129,0.24);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:12px;font-weight:800;">0 จอ</span>
+          </button>
+
+          <button type="button" id="btn-exp-savelist-presets" style="text-align:left;padding:13px 16px;border-radius:12px;background:rgba(139,92,246,0.11);border:1px solid rgba(167,139,250,0.40);color:#f8fafc;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;font-family:inherit;transition:all 0.15s ease;">
+            <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+              <div style="font-size:13.5px;font-weight:800;color:#c4b5fd;display:flex;align-items:center;gap:7px;">
+                <span>💾 Export เฉพาะ Save List (Preset กลยุทธ์ฟาร์ม)</span>
+              </div>
+              <div style="font-size:11.5px;color:#cbd5e1;">ส่งออกเฉพาะชุดตั้งค่าฟาร์มใน Save List ส่วนกลาง (ไม่มีรายชื่อจอ Client และไม่มี ID/Password)</div>
+            </div>
+            <span id="badge-exp-savelist-presets" style="flex-shrink:0;padding:4px 11px;border-radius:999px;background:rgba(139,92,246,0.22);border:1px solid rgba(167,139,250,0.50);color:#ddd6fe;font-size:12px;font-weight:800;">0 Preset</span>
+          </button>
+        </div>
+
+        <div style="font-size:11px;color:#94a3b8;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);border-radius:9px;padding:9px 11px;line-height:1.45;">
+          💡 <strong style="color:#e2e8f0;">วิธีเพิ่มโปรไฟล์เข้าอีกเครื่อง:</strong> กดปุ่มสีเขียวด้านบนเพื่อดาวน์โหลดไฟล์ <code>.json</code> → ย้ายไฟล์ไปอีกเครื่อง → กดปุ่ม <strong>"📥 Import โปรไฟล์"</strong> (ถ้าชื่อจอซ้ำกับเครื่องปลายทาง ระบบจะเติม <strong>"copy"</strong> ด้านหลังให้อัตโนมัติ ไม่ทับของเดิม)
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;padding-top:2px;">
+          <button type="button" id="btn-exp-prof-cancel" class="btn btn-secondary btn-sm" style="font-size:12px;padding:6px 16px;">ปิด</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeExportProfileChoiceModal();
+    });
+    document.getElementById('btn-exp-prof-close').onclick = closeExportProfileChoiceModal;
+    document.getElementById('btn-exp-prof-cancel').onclick = closeExportProfileChoiceModal;
+  }
+
+  const list = Array.isArray(currentProfiles) ? currentProfiles : [];
+  const presets = Array.isArray(currentPresets) ? currentPresets : [];
+  const badgeClients = document.getElementById('badge-exp-all-clients');
+  const badgePresets = document.getElementById('badge-exp-savelist-presets');
+  const btnClients = document.getElementById('btn-exp-all-clients-json');
+  const btnPresets = document.getElementById('btn-exp-savelist-presets');
+
+  if (badgeClients) badgeClients.textContent = `${list.length} จอ`;
+  if (badgePresets) badgePresets.textContent = `${presets.length} Preset`;
+
+  if (btnClients) {
+    btnClients.onclick = () => {
+      if (list.length === 0) {
+        alert('ยังไม่มีโปรไฟล์ Client ในเครื่องนี้ให้ส่งออกครับ');
+        return;
+      }
+      closeExportProfileChoiceModal();
+      exportAllClientProfilesBackup();
+    };
+  }
+  if (btnPresets) {
+    btnPresets.onclick = () => {
+      closeExportProfileChoiceModal();
+      exportAllPresets();
+    };
+  }
+
+  modal.style.display = 'flex';
 }
 
 function isProfileJailedForCredExport(p) {
@@ -13307,8 +13583,9 @@ function exportCredentialsTxt() {
   modal.style.display = 'flex';
 }
 
-function parseCredentialsTxtToBackup(rawText) {
+function parseCredentialsTxtToBackup(rawText, options) {
   if (!rawText || typeof rawText !== 'string') return null;
+  const appendNoOverwrite = !!(options && options.appendNoOverwrite);
   const lines = rawText.replace(/^\uFEFF/, '').split(/\r?\n/);
   const profiles = [];
   const existingList = Array.isArray(currentProfiles) ? currentProfiles : [];
@@ -13338,8 +13615,9 @@ function parseCredentialsTxtToBackup(rawText) {
       const port = parseInt(portStr, 10) || 0;
       const uLower = username.toLowerCase();
       // Only reuse an existing profile ID when it is the SAME game account or an empty unconfigured shell —
-      // never overwrite a different old/jailed account's profileId (which would inherit tainted Device/Sticky IP or LevelDB state)
-      const match = existingList.find(p => {
+      // never overwrite a different old/jailed account's profileId (which would inherit tainted Device/Sticky IP or LevelDB state).
+      // When appendNoOverwrite is true, always mint a brand-new profile so existing profiles are never touched.
+      const match = appendNoOverwrite ? null : existingList.find(p => {
         if (!p || !p.id) return false;
         const pAcc = String(p.account || '').trim().toLowerCase();
         if (uLower && pAcc && uLower === pAcc) return true;
@@ -13427,7 +13705,7 @@ function setupPresetsEventListeners() {
   if (btnImportGlobal) btnImportGlobal.onclick = openImportProfileModal;
 
   const btnExportGlobal = document.getElementById('btn-export-profile-global');
-  if (btnExportGlobal) btnExportGlobal.onclick = exportAllPresets;
+  if (btnExportGlobal) btnExportGlobal.onclick = openExportProfileChoiceModal;
 
   const btnExportCredsTxt = document.getElementById('btn-export-credentials-txt');
   if (btnExportCredsTxt) btnExportCredsTxt.onclick = exportCredentialsTxt;
@@ -13482,6 +13760,15 @@ function setupPresetsEventListeners() {
   const importForm = document.getElementById('import-profile-form');
   if (importForm) importForm.onsubmit = handleImportProfileSubmit;
 
+  const importTextarea = document.getElementById('import-json-textarea');
+  if (importTextarea) {
+    importTextarea.addEventListener('input', updateImportPreviewUI);
+  }
+  const importAppendCb = document.getElementById('import-append-no-overwrite');
+  if (importAppendCb) {
+    importAppendCb.addEventListener('change', updateImportPreviewUI);
+  }
+
   const importFileInput = document.getElementById('import-file-input');
   if (importFileInput) {
     importFileInput.onchange = (e) => {
@@ -13507,12 +13794,14 @@ function setupPresetsEventListeners() {
             }
           }
         } catch(err) {
-          const txtBackup = parseCredentialsTxtToBackup(text);
+          const appendCbNow = document.getElementById('import-append-no-overwrite');
+          const txtBackup = parseCredentialsTxtToBackup(text, { appendNoOverwrite: !!(appendCbNow && appendCbNow.checked) });
           const nameInput = document.getElementById('import-preset-name');
           if (txtBackup && nameInput) {
             nameInput.value = `ไฟล์สำรองรหัส .txt (${txtBackup.profiles.length} จอ)`;
           }
         }
+        updateImportPreviewUI();
       };
       reader.readAsText(file);
     };

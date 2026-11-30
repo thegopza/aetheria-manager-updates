@@ -7153,7 +7153,8 @@ setInterval(async () => {
 let centralProfileBackupTimer = null;
 let centralProfileBackupInFlight = false;
 
-function buildLocalProfileBackupPayload() {
+function buildLocalProfileBackupPayload(options = {}) {
+  const includeDuplicateAccounts = Boolean(options && options.includeDuplicateAccounts);
   const profiles = loadProfiles() || [];
   const deviceName = getEffectiveDeviceNickname();
   const hcSettings = humanCheckSolver.loadSettings() || {};
@@ -7162,6 +7163,20 @@ function buildLocalProfileBackupPayload() {
   const machineId = (hwidCode && hwidCode !== "UNKNOWN") ? hwidCode : (accountId || deviceName);
   const cleanProfiles = [];
   const credsMap = {};
+  const autosellMap = {};
+  const planAssignmentsMap = {};
+  const referencedPlanIds = new Set();
+  let allAutosell = {};
+  try {
+    const asPath = path.join(__dirname, "data", "autosell_configs.json");
+    if (fs.existsSync(asPath)) {
+      allAutosell = JSON.parse(fs.readFileSync(asPath, "utf8")) || {};
+    }
+  } catch (_) {}
+  let plansData = null;
+  try {
+    plansData = loadPlans();
+  } catch (_) { plansData = null; }
   const seenBackupAccounts = new Set();
   for (const p of profiles) {
     if (!p || !p.id) continue;
@@ -7169,7 +7184,8 @@ function buildLocalProfileBackupPayload() {
     const username = String(p.account || p.username || "").trim();
     const uLower = username.toLowerCase();
     // Never overwrite Central Backup with a clobbered duplicate account from another client
-    if (uLower && seenBackupAccounts.has(uLower)) {
+    // (Manual full export keeps all visible profile cards intact when includeDuplicateAccounts is true)
+    if (!includeDuplicateAccounts && uLower && seenBackupAccounts.has(uLower)) {
       continue;
     }
     if (uLower) seenBackupAccounts.add(uLower);
@@ -7195,6 +7211,22 @@ function buildLocalProfileBackupPayload() {
     if (username || password) {
       credsMap[p.id] = { username, password, updatedAt: Date.now() };
     }
+    if (allAutosell && allAutosell[p.id] && typeof allAutosell[p.id] === "object") {
+      autosellMap[p.id] = allAutosell[p.id];
+    }
+    if (plansData && plansData.assignments && plansData.assignments[p.id]) {
+      const assignedPlanId = String(plansData.assignments[p.id]);
+      planAssignmentsMap[p.id] = assignedPlanId;
+      referencedPlanIds.add(assignedPlanId);
+    }
+  }
+  const planDefinitions = [];
+  if (plansData && Array.isArray(plansData.profiles) && referencedPlanIds.size > 0) {
+    for (const pl of plansData.profiles) {
+      if (pl && pl.id && referencedPlanIds.has(String(pl.id))) {
+        planDefinitions.push(pl);
+      }
+    }
   }
   return {
     format: "pmhee-aetheria-profile-backup-v1",
@@ -7203,26 +7235,223 @@ function buildLocalProfileBackupPayload() {
     machineName: deviceName,
     hwidCode: hwidCode || undefined,
     profiles: cleanProfiles,
-    credentials: credsMap
+    credentials: credsMap,
+    autosellConfigs: autosellMap,
+    planAssignments: planAssignmentsMap,
+    planDefinitions
   };
 }
 
 function applyProfileBackupPayload(data, options = {}) {
-  if (!data || typeof data !== "object") return { restoredProfiles: 0, restoredCredentials: 0 };
+  if (!data || typeof data !== "object") return { restoredProfiles: 0, renamedCount: 0, restoredCredentials: 0, appended: false };
   const replaceExisting = Boolean(options && options.replaceExisting);
   const explicitUserImport = Boolean(options && options.explicitUserImport);
+  const appendNoOverwrite = Boolean(options && options.appendNoOverwrite) && !replaceExisting;
   const rawList = Array.isArray(data.profiles) ? data.profiles : [];
-  if (rawList.length === 0) return { restoredProfiles: 0, restoredCredentials: 0 };
+  if (rawList.length === 0) return { restoredProfiles: 0, renamedCount: 0, restoredCredentials: 0, appended: appendNoOverwrite };
   const existing = loadProfiles() || [];
-  const existingById = new Map(existing.map(p => [p.id, p]));
   const deletedIds = loadDeletedProfileIds();
+  const credsObj = (data.credentials && typeof data.credentials === "object") ? data.credentials : {};
+  const importedAutosell = (data.autosellConfigs && typeof data.autosellConfigs === "object") ? data.autosellConfigs : {};
+  const now = Date.now();
+
+  if (appendNoOverwrite) {
+    const keptExisting = isUntouchedDefaultMockProfiles(existing)
+      ? []
+      : existing.filter(p => p && p.id && !deletedIds.has(p.id));
+    const merged = [...keptExisting];
+    const usedIds = new Set(keptExisting.map(p => String(p.id)));
+    const usedNamesLower = new Set(
+      keptExisting.map(p => String(p.name || "").trim().toLowerCase()).filter(Boolean)
+    );
+    const usedPorts = new Set(
+      keptExisting.map(p => Number(p.debugPort) || 0).filter(n => n >= 1024 && n <= 65535)
+    );
+    const allocUniqueId = (origId, idx) => {
+      let cand = String(origId || "").trim();
+      if (!cand || usedIds.has(cand) || deletedIds.has(cand)) {
+        let seq = 0;
+        do {
+          cand = `profile_imp_${now}_${idx}${seq ? "_" + seq : ""}`;
+          seq++;
+        } while (usedIds.has(cand) || deletedIds.has(cand));
+      }
+      usedIds.add(cand);
+      return cand;
+    };
+    const allocUniqueName = (rawName) => {
+      const baseLabel = String(rawName || "Client").trim() || "Client";
+      if (!usedNamesLower.has(baseLabel.toLowerCase())) {
+        usedNamesLower.add(baseLabel.toLowerCase());
+        return { name: baseLabel, renamed: false };
+      }
+      let cand = `${baseLabel} copy`;
+      let suffix = 2;
+      while (usedNamesLower.has(cand.toLowerCase())) {
+        cand = `${baseLabel} copy ${suffix++}`;
+      }
+      usedNamesLower.add(cand.toLowerCase());
+      return { name: cand, renamed: true };
+    };
+    const allocUniquePort = (preferredPort) => {
+      const pref = Number(preferredPort) || 0;
+      if (pref >= 1024 && pref <= 65535 && !usedPorts.has(pref)) {
+        usedPorts.add(pref);
+        return pref;
+      }
+      for (let cand = 38760; cand < 39760; cand++) {
+        if (!usedPorts.has(cand)) {
+          usedPorts.add(cand);
+          return cand;
+        }
+      }
+      let fallback = 49876;
+      while (usedPorts.has(fallback)) fallback++;
+      usedPorts.add(fallback);
+      return fallback;
+    };
+
+    let addedCount = 0;
+    let renamedCount = 0;
+    let restoredCredentials = 0;
+    const idRemap = new Map();
+
+    rawList.forEach((item, idx) => {
+      if (!item || typeof item !== "object") return;
+      const base = (item.profile && typeof item.profile === "object") ? { ...item.profile } : { ...item };
+      const origId = String(base.id || item.id || item.profileId || "").trim();
+      const username = String(item.username || item.account || base.account || base.username || (origId && credsObj[origId] && credsObj[origId].username) || "").trim();
+      const password = String(item.password || (origId && credsObj[origId] && credsObj[origId].password) || "").trim();
+      const charName = String(item.characterName || base.lastCharName || "").trim();
+      const rawName = String(item.name || base.name || origId || `Client ${merged.length + 1}`).trim();
+      if (!username && !charName && !password && !base.botConfig && !base.planId && !base.autoRegister && /^Client \d+$/i.test(rawName)) return;
+
+      const finalId = allocUniqueId(origId, idx);
+      const { name: finalName, renamed } = allocUniqueName(rawName);
+      const finalPort = allocUniquePort(base.debugPort || item.debugPort);
+
+      delete base.password;
+      delete base.liveState;
+      delete base.isJailed;
+      delete base.jailedAt;
+      delete base.jailedMap;
+      delete base.jailAutoStopped;
+      delete base.jailDismissedAt;
+      delete base.jailIpBlocked;
+      delete base.isBanned;
+      delete base.bannedAt;
+      delete base.banReason;
+      delete base.banDismissedAt;
+      delete base.deviceId;
+      delete base.machineId;
+      delete base.deviceGroupIndex;
+      delete base.devicePlatform;
+      delete base.deviceModel;
+      delete base.deviceGpu;
+
+      const finalProfile = {
+        ...base,
+        id: finalId,
+        name: finalName,
+        debugPort: finalPort,
+        server: String(item.server || base.server || "aetheria-main").trim(),
+        ...(username ? { account: username, username } : {}),
+        ...(charName ? { lastCharName: charName } : {})
+      };
+      if (username && password) {
+        finalProfile.autoRegister = false;
+        finalProfile.loginSyncPending = true;
+        finalProfile.lastAuthSyncPushAt = now;
+        finalProfile.identityChangedAt = now;
+      }
+
+      merged.push(finalProfile);
+      addedCount++;
+      if (renamed) renamedCount++;
+      if (origId) idRemap.set(origId, finalId);
+
+      if (password) {
+        credentials.setPassword(finalId, password);
+        restoredCredentials++;
+      }
+      if (username && password) {
+        writeCleanProfileAuthStorage(finalId, {
+          username,
+          password,
+          charName: finalProfile.lastCharName || "",
+          generatedUser: Boolean(finalProfile.generatedAccount)
+        });
+      }
+    });
+
+    if (addedCount > 0) {
+      saveProfiles(merged);
+      try {
+        const asKeys = Object.keys(importedAutosell);
+        if (asKeys.length > 0) {
+          const asPath = path.join(__dirname, "data", "autosell_configs.json");
+          let allAs = {};
+          if (fs.existsSync(asPath)) {
+            try { allAs = JSON.parse(fs.readFileSync(asPath, "utf8")) || {}; } catch (_) { allAs = {}; }
+          }
+          let asChanged = false;
+          for (const [origId, cfg] of Object.entries(importedAutosell)) {
+            const targetId = idRemap.get(origId);
+            if (targetId && cfg && typeof cfg === "object" && !allAs[targetId]) {
+              allAs[targetId] = { ...cfg, updatedAt: now };
+              asChanged = true;
+            }
+          }
+          if (asChanged) {
+            fs.mkdirSync(path.dirname(asPath), { recursive: true });
+            fs.writeFileSync(asPath, JSON.stringify(allAs, null, 2), "utf8");
+          }
+        }
+      } catch (_) {}
+      try {
+        const impPlanDefs = Array.isArray(data.planDefinitions) ? data.planDefinitions : [];
+        const impPlanAssign = (data.planAssignments && typeof data.planAssignments === "object") ? data.planAssignments : {};
+        if (impPlanDefs.length > 0 || Object.keys(impPlanAssign).length > 0) {
+          const localPlans = loadPlans();
+          let plansChanged = false;
+          if (!Array.isArray(localPlans.profiles)) localPlans.profiles = [];
+          if (!localPlans.assignments || typeof localPlans.assignments !== "object") localPlans.assignments = {};
+          const existingPlanIds = new Set(localPlans.profiles.map(pl => pl && pl.id ? String(pl.id) : "").filter(Boolean));
+          for (const pl of impPlanDefs) {
+            if (pl && pl.id && !existingPlanIds.has(String(pl.id))) {
+              localPlans.profiles.push({ ...pl });
+              existingPlanIds.add(String(pl.id));
+              plansChanged = true;
+            }
+          }
+          for (const [origId, assignedPlanId] of Object.entries(impPlanAssign)) {
+            const targetId = idRemap.get(origId);
+            if (targetId && assignedPlanId && !localPlans.assignments[targetId]) {
+              localPlans.assignments[targetId] = String(assignedPlanId);
+              plansChanged = true;
+            }
+          }
+          if (plansChanged) {
+            savePlans(localPlans);
+          }
+        }
+      } catch (_) {}
+    }
+
+    return {
+      restoredProfiles: addedCount,
+      renamedCount,
+      restoredCredentials,
+      appended: true
+    };
+  }
+
+  const existingById = new Map(existing.map(p => [p.id, p]));
   const unpurgedIds = [];
   const taintedReplacedIds = [];
   const merged = [];
   const seenIds = new Set();
   let restoredCredentials = 0;
-  const credsObj = (data.credentials && typeof data.credentials === "object") ? data.credentials : {};
-  const now = Date.now();
 
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
@@ -10651,7 +10880,20 @@ const server = http.createServer(async (req, res) => {
 
   // GET /api/profiles/export-backup (Export all local profiles + credentials as JSON)
   if (req.method === "GET" && pathname === "/api/profiles/export-backup") {
-    const payload = buildLocalProfileBackupPayload();
+    const payload = buildLocalProfileBackupPayload({ includeDuplicateAccounts: true });
+    if (parsedUrl.searchParams.get("download") === "1") {
+      const safeHost = String(payload.machineName || "manager").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "manager";
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const filename = `pmhee_profiles_${safeHost}_${stamp}.json`;
+      const bodyStr = JSON.stringify(payload, null, 2);
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store"
+      });
+      res.end(bodyStr);
+      return;
+    }
     return sendJSON({ success: true, backup: payload });
   }
 
@@ -10663,7 +10905,11 @@ const server = http.createServer(async (req, res) => {
       try {
         const parsed = JSON.parse(body || "{}");
         const target = (parsed && parsed.backup && typeof parsed.backup === "object") ? parsed.backup : parsed;
-        const result = applyProfileBackupPayload(target, { explicitUserImport: true });
+        const appendNoOverwrite = Boolean(
+          (parsed && parsed.appendNoOverwrite === true) ||
+          (target && target.appendNoOverwrite === true)
+        );
+        const result = applyProfileBackupPayload(target, { explicitUserImport: true, appendNoOverwrite });
         if (result.restoredProfiles === 0) {
           return sendJSON({ success: false, error: "ไม่พบรายการโปรไฟล์ในไฟล์สำรองที่เลือก" }, 400);
         }
@@ -10671,7 +10917,9 @@ const server = http.createServer(async (req, res) => {
         return sendJSON({
           success: true,
           restoredProfiles: result.restoredProfiles,
+          renamedCount: result.renamedCount || 0,
           restoredCredentials: result.restoredCredentials,
+          appended: Boolean(result.appended),
           profiles: loadProfiles()
         });
       } catch (err) {

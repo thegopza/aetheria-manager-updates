@@ -617,11 +617,11 @@
             <button id="btn-open-presets-modal" class="btn btn-ghost btn-sm" title="ระบบ Save List จัดการการตั้งค่าส่วนกลาง (Presets & Profile Library)">
               <span class="icon">💾</span> Save List
             </button>
-            <button id="btn-import-profile-global" class="btn btn-ghost btn-sm" title="นำเข้าโปรไฟล์หรือตั้งค่า (Import Profile / Presets)">
-              <span class="icon">📥</span> Import
+            <button id="btn-import-profile-global" class="btn btn-ghost btn-sm" title="นำเข้าโปรไฟล์ Client ทั้งหมดจากอีกเครื่อง (.json/.txt) โดยไม่ทับจอเดิม หรือนำเข้า Save List">
+              <span class="icon">📥</span> Import โปรไฟล์
             </button>
-            <button id="btn-export-profile-global" class="btn btn-ghost btn-sm" title="ส่งออกโปรไฟล์ทั้งหมด (Export All Profiles)">
-              <span class="icon">📤</span> Export
+            <button id="btn-export-profile-global" class="btn btn-ghost btn-sm" title="ส่งออกโปรไฟล์ Client ทั้งหมดพร้อม ID/Password และการตั้งค่า เพื่อย้ายไปอีกเครื่อง (.json) หรือส่งออก Save List">
+              <span class="icon">📤</span> Export โปรไฟล์
             </button>
             <button id="btn-export-credentials-txt" class="btn btn-ghost btn-sm" title="ดาวน์โหลดรายการ ID / Password ของทุกโปรไฟล์เก็บเป็นไฟล์ .txt" style="border: 1px solid rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.12); color: #6ee7b7; font-weight: 700;">
               <span class="icon">🔑</span> Export รหัส (.txt)
@@ -1333,35 +1333,47 @@
 
   <!-- MODAL: IMPORT PROFILE / PRESETS -->
   <div class="modal-overlay" id="import-profile-modal">
-    <div class="modal-card" style="max-width: 580px;">
+    <div class="modal-card" style="max-width: 600px;">
       <div class="modal-header">
         <div>
-          <h3>📥 นำเข้าโปรไฟล์ / คอนฟิก (Import Profile / Presets)</h3>
-          <span style="font-size: 11px; color: #94a3b8;">รองรับทั้ง 1 โปรไฟล์ หรือหลายโปรไฟล์พร้อมกัน (Array) นำเข้าสู่ระบบ Save List ส่วนกลาง</span>
+          <h3>📥 นำเข้าโปรไฟล์ Client จากอีกเครื่อง / Save List</h3>
+          <span style="font-size: 11.5px; color: #94a3b8;">เลือกไฟล์ .json (จากปุ่ม Export โปรไฟล์) หรือไฟล์รหัส .txt เพื่อย้ายจอจากอีกเครื่องมาเพิ่มในเครื่องนี้</span>
         </div>
         <button class="modal-close" id="import-modal-close-btn">&times;</button>
       </div>
 
       <form id="import-profile-form">
-        <div class="form-group" style="margin-top: 12px;">
-          <label>ชื่อโปรไฟล์ส่วนกลาง (Preset Name):</label>
+        <div id="import-append-options" style="margin-top: 12px; padding: 11px 13px; border-radius: 10px; background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(52, 211, 153, 0.38);">
+          <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; margin: 0;">
+            <input type="checkbox" id="import-append-no-overwrite" checked style="margin-top: 3px; width: 16px; height: 16px; accent-color: #10b981; cursor: pointer; flex-shrink: 0;">
+            <div style="display: flex; flex-direction: column; gap: 2px;">
+              <span style="font-size: 13px; font-weight: 700; color: #6ee7b7;">เพิ่มต่อท้ายจอเดิม (ไม่ทับโปรไฟล์ที่มีอยู่ในเครื่องนี้)</span>
+              <span style="font-size: 11px; color: #cbd5e1; line-height: 1.4;">ถ้าชื่อโปรไฟล์ซ้ำกับเครื่องนี้ ระบบจะเติม <strong>"copy"</strong> ด้านหลังให้อัตโนมัติ (เช่น Client 1 copy) พร้อมแยกพอร์ตและ ID จอใหม่ไม่ให้ชนของเดิม</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="import-detect-banner" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45;"></div>
+
+        <div class="form-group" id="import-preset-name-group" style="margin-top: 12px;">
+          <label>ชื่อโปรไฟล์ส่วนกลาง (Preset Name — ใช้เฉพาะไฟล์ Save List):</label>
           <input type="text" id="import-preset-name" placeholder="เช่น Archer ฟาร์มซากโบราณสถาน 24h" class="form-input" value="โปรไฟล์นำเข้าส่วนกลาง">
         </div>
 
-        <div class="form-group">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <label style="margin: 0;">โค้ด JSON หรือไฟล์รหัส .txt (วางที่นี่):</label>
-            <label class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 10px; cursor: pointer;">
+        <div class="form-group" style="margin-top: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <label style="margin: 0;">ไฟล์โปรไฟล์ (.json) หรือไฟล์รหัส (.txt):</label>
+            <label class="btn btn-secondary btn-sm" style="padding: 4px 10px; font-size: 11px; cursor: pointer; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.14); color: #7dd3fc;">
               📂 เลือกไฟล์ .json / .txt
               <input type="file" id="import-file-input" accept=".json,.txt,application/json,text/plain" style="display: none;">
             </label>
           </div>
-          <textarea id="import-json-textarea" required placeholder="วางโค้ด JSON จากการ Export ที่นี่ (รองรับทั้ง Object เดี่ยว หรือ Array หลายโปรไฟล์)..." style="width: 100%; height: 200px; box-sizing: border-box; background: #0f172a; border: 1px solid #475569; border-radius: 6px; color: #38bdf8; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11px; padding: 10px; resize: vertical; line-height: 1.4; outline: none;"></textarea>
+          <textarea id="import-json-textarea" required placeholder="กดปุ่ม 'เลือกไฟล์ .json / .txt' ด้านบน หรือวางเนื้อหา JSON / รหัส .txt ที่นี่..." style="width: 100%; height: 190px; box-sizing: border-box; background: #0f172a; border: 1px solid #475569; border-radius: 6px; color: #38bdf8; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11px; padding: 10px; resize: vertical; line-height: 1.4; outline: none;"></textarea>
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" id="import-modal-cancel-btn">ยกเลิก</button>
-          <button type="submit" class="btn btn-primary" id="import-modal-submit-btn">💾 บันทึกเข้า Save List ส่วนกลาง</button>
+          <button type="submit" class="btn btn-primary" id="import-modal-submit-btn">📥 นำเข้าโปรไฟล์เข้าเครื่องนี้</button>
         </div>
       </form>
     </div>
@@ -1717,7 +1729,7 @@
   </div>
 
   <script src="image_board_solver.js?v=4.53.35"></script>
-  <script src="app.js?v=4.63.19"></script>
+  <script src="app.js?v=4.63.22"></script>
   <script src="patcher_module.js?v=4.63.11"></script>
   <script src="builder_module.js?v=4.53.5"></script>
   <script src="gear_builder.js?v=4.61.1"></script>
@@ -1737,7 +1749,7 @@
   <script src="support_chat.js?v=4.60.0.1"></script>
   <script src="tower_manager.js?v=4.63.5.1"></script>
   <script src="announcements.js?v=4.63.6.1"></script>
-  <script src="update_log.js?v=4.63.21"></script>
+  <script src="update_log.js?v=4.63.22"></script>
   <!-- FLOATING IN-GAME BOT HUDS CONTAINER -->
   <div id="web-huds-container"></div>
 

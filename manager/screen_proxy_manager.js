@@ -25,6 +25,86 @@ function computePreferredTunnelPort(debugPort, explicitPreferredPort) {
   return 53000 + (Math.abs(Math.floor(dp)) % 1000);
 }
 
+function parseConnectAuthority(rawUrl, defaultPort = 443) {
+  let s = String(rawUrl || '').trim();
+  if (!s) return { targetHost: '', targetPort: defaultPort };
+  let host = s;
+  let port = defaultPort;
+  if (s.startsWith('[')) {
+    const closeIdx = s.indexOf(']');
+    if (closeIdx !== -1) {
+      host = s.slice(1, closeIdx);
+      const rest = s.slice(closeIdx + 1);
+      if (rest.startsWith(':') && /^\d+$/.test(rest.slice(1))) {
+        port = Number(rest.slice(1)) || defaultPort;
+      }
+      return { targetHost: host.trim(), targetPort: port };
+    }
+  }
+  const colonIdx = s.lastIndexOf(':');
+  if (colonIdx > 0) {
+    const portPart = s.slice(colonIdx + 1);
+    if (/^\d+$/.test(portPart)) {
+      host = s.slice(0, colonIdx);
+      port = Number(portPart) || defaultPort;
+    }
+  }
+  return { targetHost: host.trim(), targetPort: port };
+}
+
+function bridgeTunnelSockets(clientSocket, upstream, { idleTimeoutMs = 180000 } = {}) {
+  if (!clientSocket || !upstream) return;
+  try { clientSocket.allowHalfOpen = false; } catch (_) {}
+  try { upstream.allowHalfOpen = false; } catch (_) {}
+
+  let tornDown = false;
+  let endTimer = null;
+  const destroySock = (s, forceReset) => {
+    if (!s || s.destroyed) return;
+    try {
+      if (forceReset && typeof s.resetAndDestroy === 'function') s.resetAndDestroy();
+      else s.destroy();
+    } catch (_) {
+      try { s.destroy(); } catch (__) {}
+    }
+  };
+  const teardown = (forceReset = false) => {
+    if (tornDown) return;
+    tornDown = true;
+    if (endTimer) {
+      clearTimeout(endTimer);
+      endTimer = null;
+    }
+    try { clientSocket.unpipe(upstream); } catch (_) {}
+    try { upstream.unpipe(clientSocket); } catch (_) {}
+    const resetClient = Boolean(forceReset || (clientSocket.writableEnded && !clientSocket.destroyed));
+    const resetUpstream = Boolean(forceReset || (upstream.writableEnded && !upstream.destroyed));
+    destroySock(clientSocket, resetClient);
+    destroySock(upstream, resetUpstream);
+  };
+
+  const scheduleEndTeardown = () => {
+    if (tornDown || endTimer) return;
+    endTimer = setTimeout(() => teardown(true), 1000);
+    endTimer.unref?.();
+  };
+
+  if (idleTimeoutMs > 0) {
+    try { clientSocket.setTimeout(idleTimeoutMs, () => teardown(true)); } catch (_) {}
+    try { upstream.setTimeout(idleTimeoutMs, () => teardown(true)); } catch (_) {}
+  }
+
+  upstream.once('error', () => teardown(false));
+  clientSocket.once('error', () => teardown(false));
+  upstream.once('close', () => teardown(false));
+  clientSocket.once('close', () => teardown(false));
+  upstream.once('end', scheduleEndTeardown);
+  clientSocket.once('end', scheduleEndTeardown);
+
+  upstream.pipe(clientSocket);
+  clientSocket.pipe(upstream);
+}
+
 function isGameOrIpCheckHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/:\d+$/, '');
   if (!h) return false;
@@ -291,11 +371,12 @@ function connectViaSocks5Proxy({ proxyHost, proxyPort, proxyUser, proxyPass, tar
   });
 }
 
-async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 12000, maxAttempts = 3 }) {
-  const attempts = Math.max(1, Number(maxAttempts) || 1);
+async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 12000, maxAttempts = 3, isAborted = null }) {
+  let attempts = Math.max(1, Number(maxAttempts) || 1);
   const perAttemptTimeout = attempts > 1 ? Math.max(3500, Math.min(timeoutMs, 5500)) : timeoutMs;
   let lastErr = null;
   for (let i = 0; i < attempts; i++) {
+    if (isAborted && isAborted()) throw new Error('CLIENT_SOCKET_CLOSED');
     try {
       if (lease.scheme === 'socks5') {
         return await connectViaSocks5Proxy({
@@ -319,8 +400,14 @@ async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 1200
       });
     } catch (err) {
       lastErr = err;
+      const msg = String(err && err.message || '');
+      if (/UPSTREAM_PROXY_HTTP_(?:403|407)|TARGET_RESOLVE_FAILED|CLIENT_SOCKET_CLOSED/.test(msg)) break;
+      const is429 = /UPSTREAM_PROXY_HTTP_429/.test(msg);
+      if (is429) attempts = Math.min(attempts, 2);
       if (i + 1 < attempts) {
-        await new Promise(r => setTimeout(r, 250 * (i + 1)));
+        const waitMs = is429 ? (1200 + Math.floor(Math.random() * 1201)) : (250 * (i + 1));
+        await new Promise(r => setTimeout(r, waitMs));
+        if (isAborted && isAborted()) throw new Error('CLIENT_SOCKET_CLOSED');
       }
     }
   }
@@ -2280,7 +2367,7 @@ function createScreenProxyManager({ dataDir, solver, loadProfiles, assetCache: p
     };
   }
 
-  const EXPECTED_DAEMON_VERSION = 4;
+  const EXPECTED_DAEMON_VERSION = 6;
 
   async function ensureDaemonRunning() {
     if (!usePersistentDaemon) return false;
@@ -2691,11 +2778,10 @@ function createScreenProxyManager({ dataDir, solver, loadProfiles, assetCache: p
 
     server.on('connect', async (req, clientSocket, head) => {
       trackSocket(clientSocket);
+      clientSocket.allowHalfOpen = false;
       clientSocket.setNoDelay(true);
       try { clientSocket.setKeepAlive(true, 15000); } catch (_) {}
-      const [rawHost, rawPort] = String(req.url || '').split(':');
-      const targetHost = (rawHost || '').trim();
-      const targetPort = Number(rawPort) || 443;
+      const { targetHost, targetPort } = parseConnectAuthority(req.url, 443);
       if (!targetHost) {
         clientSocket.destroy();
         return;
@@ -2741,12 +2827,11 @@ function createScreenProxyManager({ dataDir, solver, loadProfiles, assetCache: p
           }
           upstream.on('data', chunk => recordTraffic(profileId, chunk.length, 0, false));
           clientSocket.on('data', chunk => recordTraffic(profileId, 0, chunk.length, false));
-          upstream.pipe(clientSocket);
-          clientSocket.pipe(upstream);
+          bridgeTunnelSockets(clientSocket, upstream);
         });
         trackSocket(upstream);
-        upstream.on('error', () => clientSocket.destroy());
-        clientSocket.on('error', () => upstream.destroy());
+        upstream.once('error', () => { try { clientSocket.destroy(); } catch (_) {} });
+        clientSocket.once('error', () => { try { upstream.destroy(); } catch (_) {} });
         return;
       }
 
@@ -2757,7 +2842,8 @@ function createScreenProxyManager({ dataDir, solver, loadProfiles, assetCache: p
           targetHost,
           targetPort,
           timeoutMs: 12000,
-          maxAttempts: 3
+          maxAttempts: 3,
+          isAborted: () => clientSocket.destroyed
         });
         if (clientSocket.destroyed) {
           upstream.destroy();
@@ -2775,10 +2861,7 @@ function createScreenProxyManager({ dataDir, solver, loadProfiles, assetCache: p
         }
         upstream.on('data', chunk => recordTraffic(profileId, chunk.length, 0, true));
         clientSocket.on('data', chunk => recordTraffic(profileId, 0, chunk.length, true));
-        upstream.pipe(clientSocket);
-        clientSocket.pipe(upstream);
-        upstream.on('error', () => clientSocket.destroy());
-        clientSocket.on('error', () => upstream.destroy());
+        bridgeTunnelSockets(clientSocket, upstream);
       } catch (err) {
         // Do NOT send HTTP/1.1 502 Bad Gateway on CONNECT, because Chromium caches 502 proxy responses
         // in BadProxyList for 10-20s and blocks subsequent page refreshes with ERR_TUNNEL_CONNECTION_FAILED.

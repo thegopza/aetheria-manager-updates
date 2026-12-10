@@ -2848,8 +2848,15 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
 
   async function configureSessionAssetCache(sessionId) {
     if (!sessionId) return;
+    const shouldEnable = Boolean(effectiveAssetCache && effectiveAssetCache.isEnabled());
+    const patterns = (shouldEnable && Array.isArray(effectiveAssetCache.CDP_ASSET_FETCH_PATTERNS))
+      ? effectiveAssetCache.CDP_ASSET_FETCH_PATTERNS
+      : [];
     await Promise.all([
-      send('Fetch.disable', {}, sessionId, 3000).catch(() => {}),
+      shouldEnable && patterns.length > 0
+        ? send('Fetch.enable', { patterns }, sessionId, 4000).catch(() => {})
+        : send('Fetch.disable', {}, sessionId, 3000).catch(() => {}),
+      send('Network.setBypassServiceWorker', { bypass: Boolean(shouldEnable) }, sessionId, 3000).catch(() => {}),
       send('Runtime.disable', {}, sessionId, 3000).catch(() => {})
     ]);
   }
@@ -3205,12 +3212,23 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
     return runPromise;
   }
 
+  function continuePausedRequest(requestId, sessionId) {
+    return send('Fetch.continueRequest', { requestId }, sessionId, 5000).catch(err => {
+      if (isGoneError(err) || /Invalid InterceptionId/i.test(String(err && err.message || err))) return;
+      return send('Fetch.continueRequest', { requestId }, sessionId, 3000).catch(() => {});
+    });
+  }
+
   listeners.add(msg => {
     if (!msg.sessionId) return;
     if (msg.method === 'Fetch.requestPaused' && msg.params?.requestId) {
       const requestId = msg.params.requestId;
       const reqUrl = msg.params.request?.url || '';
       const reqMethod = String(msg.params.request?.method || 'GET').toUpperCase();
+      const reqHeaders = (msg.params.request && msg.params.request.headers && typeof msg.params.request.headers === 'object')
+        ? msg.params.request.headers
+        : {};
+      const hasRangeHeader = Boolean(reqHeaders.Range || reqHeaders.range);
       if (reqUrl.includes('/__pmhee_recover__')) {
         send('Fetch.fulfillRequest', {
           requestId,
@@ -3220,7 +3238,21 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
         }, msg.sessionId, 3000).catch(() => {});
         return;
       }
-      if (effectiveAssetCache && effectiveAssetCache.isEnabled() && reqMethod === 'GET' && effectiveAssetCache.isCacheableAssetUrl(reqUrl)) {
+      if (reqMethod === 'OPTIONS' && effectiveAssetCache && effectiveAssetCache.isEnabled() && effectiveAssetCache.isCacheableAssetUrl(reqUrl)) {
+        send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 204,
+          responseHeaders: [
+            { name: 'Access-Control-Allow-Origin', value: '*' },
+            { name: 'Access-Control-Allow-Methods', value: 'GET, HEAD, OPTIONS' },
+            { name: 'Access-Control-Allow-Headers', value: '*' },
+            { name: 'Access-Control-Max-Age', value: '86400' }
+          ],
+          body: ''
+        }, msg.sessionId, 3000).catch(() => continuePausedRequest(requestId, msg.sessionId));
+        return;
+      }
+      if (!hasRangeHeader && effectiveAssetCache && effectiveAssetCache.isEnabled() && reqMethod === 'GET' && effectiveAssetCache.isCacheableAssetUrl(reqUrl)) {
         effectiveAssetCache.getOrFetch(reqUrl).then(cached => {
           if (cached && cached.ok && cached.base64) {
             return send('Fetch.fulfillRequest', {
@@ -3236,14 +3268,12 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
                 { name: 'X-Pmhee-Asset-Cache', value: cached.hit ? 'HIT' : 'MISS-DIRECT' }
               ],
               body: cached.base64
-            }, msg.sessionId, 10000);
+            }, msg.sessionId, 12000);
           }
-          return send('Fetch.continueRequest', { requestId }, msg.sessionId, 5000);
-        }).catch(() => {
-          send('Fetch.continueRequest', { requestId }, msg.sessionId, 5000).catch(() => {});
-        });
+          return continuePausedRequest(requestId, msg.sessionId);
+        }).catch(() => continuePausedRequest(requestId, msg.sessionId));
       } else {
-        send('Fetch.continueRequest', { requestId }, msg.sessionId, 5000).catch(() => {});
+        continuePausedRequest(requestId, msg.sessionId);
       }
       return;
     }
@@ -3267,7 +3297,7 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
 
   async function ensureClientFramePacerHealed(c) {
     if (!c || !c.sessionId || c.framePacerHealInFlight) return;
-    if (!c.cdpFetchDisabled) {
+    if (!c.cdpFetchDisabled && !(effectiveAssetCache && effectiveAssetCache.isEnabled())) {
       c.cdpFetchDisabled = true;
       send('Fetch.disable', {}, c.sessionId, 3000).catch(() => {});
     }

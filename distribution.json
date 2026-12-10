@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "sourceCommit": "a838ba9b553a2614dadaf571b3478e3a7f2eb8b8",
+  "sourceCommit": "87796ddf400792da8ef6ff4736daa5af7c53af38",
   "files": [
     {
       "path": "manager/asset_cache.js",
@@ -16,7 +16,7 @@
     },
     {
       "path": "manager/browser_mode.js",
-      "sha256": "8f7f38cb129ef31cb401c5bb5d9d5267f6c9fe3ef9557a47e1de3d9a223f63f1"
+      "sha256": "360edac44099ddeeac8a273708baaa29717444566458c0efeb94ada67ec1443c"
     },
     {
       "path": "manager/captcha_stats.js",
@@ -132,7 +132,7 @@
     },
     {
       "path": "manager/proxy_tunnel_daemon.js",
-      "sha256": "6c08b4ff79f780082e477fa45dcbb4b7e9219761f66a8146d042d404762d2d9e"
+      "sha256": "92b0ab086113274c648d79d9ddefa231e41f551116a7433a51cda1ea3755801c"
     },
     {
       "path": "manager/public/announcements.js",
@@ -140,7 +140,7 @@
     },
     {
       "path": "manager/public/app.js",
-      "sha256": "1b1aba2f6294391c69097ac2efa07692e8536388b03d77367c5acdff8259b2b1"
+      "sha256": "562d38662df790443a2895e450771a2d898a429a3f13ca0fd141f58d203bbcf8"
     },
     {
       "path": "manager/public/bot_update.css",
@@ -208,7 +208,7 @@
     },
     {
       "path": "manager/public/index.html",
-      "sha256": "a7f3985597d4a6f1a50cbe2e5950e1b1ea70cd878614ce5dbc3f19097cc1e2aa"
+      "sha256": "b2c135e8b8cfbbb5f98263e4e404ff516ac7d73955b89d06daa84df131c0b4fd"
     },
     {
       "path": "manager/public/inventory_market.css",
@@ -256,11 +256,11 @@
     },
     {
       "path": "manager/public/premium_manager.css",
-      "sha256": "9bab5bbb3f4c6aa68a8bc0667026dd92542ee4d10cb02ede88d2fce782502e20"
+      "sha256": "77e6c3c6dafeec9c6424b7280052928e32ee9fd8953daa7b276f940bab20db94"
     },
     {
       "path": "manager/public/premium_manager.js",
-      "sha256": "3fbdc3552fe6110132ab10f84e928781d20d130f664b3a1c008ddb61c00cd303"
+      "sha256": "7a65180df6074c4897b109819996e22ad075745ed4322f97c676b2ffb83e96fa"
     },
     {
       "path": "manager/public/script_status.html",
@@ -288,7 +288,7 @@
     },
     {
       "path": "manager/public/update_log.js",
-      "sha256": "f82ce0c4453806559f3937f9a978f78de969cc4bb58af10c36ae1072b26979fc"
+      "sha256": "14d1a144441342ba82e47336b70d74ba2caa5cfacfe30433a6532f7964f54abd"
     },
     {
       "path": "manager/remote_fleet.js",
@@ -296,7 +296,7 @@
     },
     {
       "path": "manager/screen_proxy_manager.js",
-      "sha256": "50ab689b2991965546c0ea87e19c9b21e0fe9ce1ec803d62f8dcf89c8e286b3e"
+      "sha256": "f3cdfe8aadcefff2a02fd47e0ddf9d64b07c1b1b32e98e78fd81165250a66d04"
     },
     {
       "path": "manager/script_bootstrap.js",
@@ -320,7 +320,7 @@
     },
     {
       "path": "manager/server.js",
-      "sha256": "640e96ee555b32996de2ae0bfdd04dfe0d2a27114ce159e5ae8d75e9035ff02f"
+      "sha256": "b0019b1649618efa5c17682586f8c88000e910bb2a11c5af20cf11663c35495c"
     },
     {
       "path": "manager/test_isolation.js",

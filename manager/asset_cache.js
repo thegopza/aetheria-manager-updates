@@ -32,7 +32,8 @@ const CACHEABLE_EXTENSIONS = new Set([
   '.otf',
   '.eot',
   '.js',
-  '.css'
+  '.css',
+  '.json'
 ]);
 
 const MIME_BY_EXT = {
@@ -56,7 +57,8 @@ const MIME_BY_EXT = {
   '.otf': 'font/otf',
   '.eot': 'application/vnd.ms-fontobject',
   '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8'
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8'
 };
 
 // Patterns for CDP Fetch.enable interception
@@ -65,6 +67,12 @@ const CDP_ASSET_FETCH_PATTERNS = [
   '*://*.aetheria-online.in.th/assets/*.css*',
   '*://aetheria-online.in.th/assets/*.js*',
   '*://aetheria-online.in.th/assets/*.css*',
+  '*://*.aetheria-online.in.th/assets/*.json*',
+  '*://aetheria-online.in.th/assets/*.json*',
+  '*://*.aetheria-online.in.th/maps/*.json*',
+  '*://aetheria-online.in.th/maps/*.json*',
+  '*://*.aetheria-online.in.th/data/*.json*',
+  '*://aetheria-online.in.th/data/*.json*',
   '*://cdnjs.cloudflare.com/ajax/libs/*.js*',
   '*://*.aetheria-online.in.th/*.png*',
   '*://*.aetheria-online.in.th/*.webp*',
@@ -127,9 +135,18 @@ function isCacheableAssetUrl(rawUrl) {
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
   if (!isAllowedAssetHost(parsed.hostname)) return false;
+  if (parsed.search && /nocache=/i.test(parsed.search)) return false;
   const lowerPath = parsed.pathname.toLowerCase();
-  // Never cache dynamic security/captcha/auth endpoints if any ever use image extensions
-  if (/human[-_]?check|captcha|verify|auth|session|login/i.test(lowerPath)) return false;
+  // Never cache dynamic security/captcha/auth/API endpoints or manifests
+  if (
+    lowerPath.startsWith('/api/') ||
+    lowerPath === '/version.json' ||
+    lowerPath === '/manifest.json' ||
+    lowerPath.endsWith('.webmanifest') ||
+    /human[-_]?check|captcha|verify|auth|session|login/i.test(lowerPath)
+  ) {
+    return false;
+  }
   const ext = getExtensionFromPathname(lowerPath);
   if (!ext) return false;
   if (ext === '.js' || ext === '.css') {
@@ -137,6 +154,9 @@ function isCacheableAssetUrl(rawUrl) {
     if (h === 'cdnjs.cloudflare.com') return lowerPath.startsWith('/ajax/libs/');
     // Only cache immutable hashed Vite bundles under /assets/ (never cache root bot.js or dynamic scripts)
     return lowerPath.startsWith('/assets/') && /-[a-z0-9_]{6,}\.(js|css)$/i.test(lowerPath);
+  }
+  if (ext === '.json') {
+    return lowerPath.startsWith('/assets/') || lowerPath.startsWith('/maps/') || lowerPath.startsWith('/data/');
   }
   return true;
 }

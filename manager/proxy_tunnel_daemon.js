@@ -9,8 +9,34 @@ const fs = require('fs');
 const path = require('path');
 const { createAssetCache } = require('./asset_cache');
 
-const DAEMON_VERSION = 6;
+const DAEMON_VERSION = 8;
 const DEFAULT_CONTROL_PORT = Number(process.env.PELICAN_TUNNEL_DAEMON_PORT) || 18989;
+const DYNAMIC_DEAD_HOST_TTL_MS = 6 * 60 * 60 * 1000;
+const DYNAMIC_DEAD_HOST_FAIL_WINDOW_MS = 10 * 60 * 1000;
+const DYNAMIC_DEAD_HOST_THRESHOLD = 2;
+const DYNAMIC_DEAD_HOST_MAX_ENTRIES = 200;
+
+const CORE_LIVE_HOSTS = new Set([
+  'aetheria-online.in.th',
+  'www.aetheria-online.in.th',
+  'api.ipify.org',
+  'challenges.cloudflare.com',
+  'www.google.com',
+  'www.gstatic.com',
+  'accounts.google.com',
+  'cdnjs.cloudflare.com',
+  'fonts.gstatic.com',
+  'login.live.com',
+  'outlook.live.com',
+  'appleid.apple.com',
+  'www.icloud.com'
+]);
+
+function isCoreLiveHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/:\d+$/, '').trim();
+  if (!h) return false;
+  return CORE_LIVE_HOSTS.has(h) || h.endsWith('.aetheria-online.in.th');
+}
 
 function parseConnectAuthority(rawUrl, defaultPort = 443) {
   let s = String(rawUrl || '').trim();
@@ -170,7 +196,24 @@ function connectViaHttpProxy({ proxyHost, proxyPort, proxyUser, proxyPass, targe
         return;
       }
       if (res.statusCode !== 200) {
+        const wsReason = String(res.headers?.['x-webshare-reason'] || '').toLowerCase();
         socket.destroy();
+        if (res.statusCode === 502 && wsReason.includes('target_connect_resolve_failed')) {
+          const err = new Error('TARGET_RESOLVE_FAILED_502');
+          err.isTargetError = true;
+          return fail(err);
+        }
+        if (wsReason === 'target_connect_timeout') {
+          const err = new Error('UPSTREAM_PROXY_TARGET_CONNECT_TIMEOUT_502');
+          err.isTargetConnectTimeout = true;
+          err.webshareReason = wsReason;
+          return fail(err);
+        }
+        if (res.statusCode === 429 && wsReason.includes('client_connect_high_concurrency')) {
+          const err = new Error('UPSTREAM_PROXY_HTTP_429_CONCURRENCY');
+          err.isConcurrencyLimit = true;
+          return fail(err);
+        }
         return fail(new Error(`UPSTREAM_PROXY_HTTP_${res.statusCode}`));
       }
       settled = true;
@@ -285,12 +328,15 @@ function connectViaSocks5Proxy({ proxyHost, proxyPort, proxyUser, proxyPass, tar
   });
 }
 
-async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 12000, maxAttempts = 3, isAborted = null }) {
+async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 12000, maxAttempts = 2, isAborted = null }) {
   let attempts = Math.max(1, Number(maxAttempts) || 1);
-  const perAttemptTimeout = attempts > 1 ? Math.max(3500, Math.min(timeoutMs, 5500)) : timeoutMs;
+  const timeoutSchedule = [8000, 11000];
   let lastErr = null;
   for (let i = 0; i < attempts; i++) {
     if (isAborted && isAborted()) throw new Error('CLIENT_SOCKET_CLOSED');
+    const perAttemptTimeout = attempts > 1
+      ? timeoutSchedule[Math.min(i, timeoutSchedule.length - 1)]
+      : timeoutMs;
     try {
       if (lease.scheme === 'socks5') {
         return await connectViaSocks5Proxy({
@@ -315,11 +361,17 @@ async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 1200
     } catch (err) {
       lastErr = err;
       const msg = String(err && err.message || '');
-      if (/UPSTREAM_PROXY_HTTP_(?:403|407)|TARGET_RESOLVE_FAILED|CLIENT_SOCKET_CLOSED/.test(msg)) break;
+      if (
+        err?.isTargetConnectTimeout ||
+        /UPSTREAM_PROXY_TARGET_CONNECT_TIMEOUT|UPSTREAM_PROXY_HTTP_(?:403|407)|TARGET_RESOLVE_FAILED|CLIENT_SOCKET_CLOSED/.test(msg)
+      ) {
+        break;
+      }
       const is429 = /UPSTREAM_PROXY_HTTP_429/.test(msg);
-      if (is429) attempts = Math.min(attempts, 2);
+      const isTimeout = /UPSTREAM_PROXY_TIMEOUT|SOCKS5_PROXY_TIMEOUT/.test(msg);
+      if (is429 || isTimeout) attempts = Math.min(attempts, 2);
       if (i + 1 < attempts) {
-        const waitMs = is429 ? (1200 + Math.floor(Math.random() * 1201)) : (250 * (i + 1));
+        const waitMs = (is429 || isTimeout) ? (1200 + Math.floor(Math.random() * 801)) : (900 * (i + 1));
         await new Promise(r => setTimeout(r, waitMs));
         if (isAborted && isAborted()) throw new Error('CLIENT_SOCKET_CLOSED');
       }
@@ -328,8 +380,8 @@ async function connectUpstream({ lease, targetHost, targetPort, timeoutMs = 1200
   throw lastErr || new Error('UPSTREAM_PROXY_FAILED');
 }
 
-function startDaemon() {
-  const cfg = parseArgs(process.argv);
+function startDaemon(overrideCfg = null) {
+  const cfg = overrideCfg ? { ...parseArgs([]), ...overrideCfg } : parseArgs(process.argv);
   fs.mkdirSync(cfg.dataDir, { recursive: true });
 
   const settingsFile = path.join(cfg.dataDir, 'screen_proxy_settings.json');
@@ -420,6 +472,87 @@ function startDaemon() {
   }
 
   const proxyBytesByHost = new Map(); // host -> { rx, tx, reqs }
+  const dynamicDeadHosts = new Map(); // host -> { failCount, firstFailAt, lastFailAt, blockedUntil, hitsBlocked, lastBlockedAt, lastError }
+
+  function recordTargetResolveFailure(targetHost, errMsg = 'TARGET_RESOLVE_FAILED_502', nowMs = Date.now()) {
+    const h = String(targetHost || '').trim().toLowerCase().replace(/:\d+$/, '').slice(0, 120);
+    if (!h || isCoreLiveHost(h)) return null;
+    const prev = dynamicDeadHosts.get(h);
+    let rec;
+    if (prev && (prev.blockedUntil > nowMs || (nowMs - prev.lastFailAt) <= DYNAMIC_DEAD_HOST_FAIL_WINDOW_MS)) {
+      rec = prev;
+      rec.failCount += 1;
+      rec.lastFailAt = nowMs;
+      rec.lastError = String(errMsg || rec.lastError || 'TARGET_RESOLVE_FAILED_502').slice(0, 120);
+    } else {
+      if (!prev && dynamicDeadHosts.size >= DYNAMIC_DEAD_HOST_MAX_ENTRIES) {
+        let oldestKey = null;
+        let oldestAt = Infinity;
+        for (const [k, v] of dynamicDeadHosts.entries()) {
+          if (v.lastFailAt < oldestAt) {
+            oldestAt = v.lastFailAt;
+            oldestKey = k;
+          }
+        }
+        if (oldestKey) dynamicDeadHosts.delete(oldestKey);
+      }
+      rec = {
+        failCount: 1,
+        firstFailAt: nowMs,
+        lastFailAt: nowMs,
+        blockedUntil: 0,
+        hitsBlocked: prev ? Number(prev.hitsBlocked || 0) : 0,
+        lastBlockedAt: prev ? Number(prev.lastBlockedAt || 0) : 0,
+        lastError: String(errMsg || 'TARGET_RESOLVE_FAILED_502').slice(0, 120)
+      };
+      dynamicDeadHosts.set(h, rec);
+    }
+    if (rec.failCount >= DYNAMIC_DEAD_HOST_THRESHOLD) {
+      rec.blockedUntil = nowMs + DYNAMIC_DEAD_HOST_TTL_MS;
+    }
+    return rec;
+  }
+
+  function clearDynamicDeadHost(targetHost) {
+    const h = String(targetHost || '').trim().toLowerCase().replace(/:\d+$/, '');
+    if (h) dynamicDeadHosts.delete(h);
+  }
+
+  function isDynamicDeadHost(targetHost, nowMs = Date.now()) {
+    const h = String(targetHost || '').trim().toLowerCase().replace(/:\d+$/, '');
+    if (!h || isCoreLiveHost(h)) return false;
+    const rec = dynamicDeadHosts.get(h);
+    if (!rec || !rec.blockedUntil) return false;
+    if (rec.blockedUntil > nowMs) {
+      rec.hitsBlocked += 1;
+      rec.lastBlockedAt = nowMs;
+      return true;
+    }
+    dynamicDeadHosts.delete(h);
+    return false;
+  }
+
+  function getDeadHosts(limit = 20, nowMs = Date.now()) {
+    for (const [h, rec] of dynamicDeadHosts.entries()) {
+      const staleBlocked = rec.blockedUntil > 0 && rec.blockedUntil <= nowMs;
+      const staleUnblocked = rec.blockedUntil === 0 && (nowMs - rec.lastFailAt) > DYNAMIC_DEAD_HOST_FAIL_WINDOW_MS;
+      if (staleBlocked || staleUnblocked) {
+        dynamicDeadHosts.delete(h);
+      }
+    }
+    return Array.from(dynamicDeadHosts.entries())
+      .map(([host, rec]) => ({
+        host,
+        blocked: rec.blockedUntil > nowMs,
+        failCount: rec.failCount,
+        hitsBlocked: rec.hitsBlocked,
+        blockedUntil: rec.blockedUntil,
+        lastFailAt: rec.lastFailAt,
+        lastError: rec.lastError
+      }))
+      .sort((a, b) => (Number(b.blocked) - Number(a.blocked)) || (b.hitsBlocked - a.hitsBlocked) || (b.failCount - a.failCount))
+      .slice(0, limit);
+  }
 
   function recordHostTraffic(targetHost, rxBytes = 0, txBytes = 0, viaProxy = true, isNewConn = false) {
     if (!viaProxy || !targetHost) return;
@@ -533,6 +666,10 @@ function startDaemon() {
       }
       const targetHost = parsed.hostname;
       const targetPort = Number(parsed.port) || 80;
+      if (isDynamicDeadHost(targetHost)) {
+        res.writeHead(410, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Host unresolvable (cached)');
+      }
       const requiresProxy = Boolean(
         cachedSettings.enabled &&
         (!cachedSettings.onlyGameTraffic || isGameOrIpCheckHost(targetHost))
@@ -564,6 +701,7 @@ function startDaemon() {
             timeoutMs: 12000,
             maxAttempts: 2
           });
+          clearDynamicDeadHost(targetHost);
           trackSocket(upstream);
           const headerLines = [`${req.method} ${parsed.pathname + parsed.search} HTTP/1.1`];
           for (const [hk, hv] of Object.entries(req.headers)) {
@@ -584,7 +722,11 @@ function startDaemon() {
           upstream.pipe(res.socket || upstream);
           upstream.on('error', () => { try { res.destroy(); } catch (_) {} });
           return;
-        } catch (_) {
+        } catch (err) {
+          const errMsg = String(err?.message || '');
+          if (err?.isTargetError || /TARGET_RESOLVE_FAILED/.test(errMsg)) {
+            recordTargetResolveFailure(targetHost, errMsg);
+          }
           if (!res.headersSent) res.writeHead(502);
           return res.end('Bad Gateway');
         }
@@ -604,7 +746,15 @@ function startDaemon() {
         headers,
         timeout: 15000
       }, proxyRes => {
-        if (useProxy) recordHostTraffic(targetHost, 0, 0, true, true);
+        if (useProxy) {
+          const wsReason = String(proxyRes.headers?.['x-webshare-reason'] || '');
+          if (proxyRes.statusCode === 502 && /target_connect_resolve_failed/i.test(wsReason)) {
+            recordTargetResolveFailure(targetHost, 'TARGET_RESOLVE_FAILED_502');
+          } else if (proxyRes.statusCode < 500) {
+            clearDynamicDeadHost(targetHost);
+          }
+          recordHostTraffic(targetHost, 0, 0, true, true);
+        }
         proxyRes.on('data', chunk => {
           if (useProxy) recordHostTraffic(targetHost, chunk.length, 0, true);
           addTraffic(profileId, chunk.length, 0, useProxy);
@@ -634,7 +784,7 @@ function startDaemon() {
       clientSocket.setNoDelay(true);
       try { clientSocket.setKeepAlive(true, 15000); } catch (_) {}
       const { targetHost, targetPort } = parseConnectAuthority(req.url, 443);
-      if (!targetHost) {
+      if (!targetHost || isDynamicDeadHost(targetHost)) {
         clientSocket.destroy();
         return;
       }
@@ -689,13 +839,14 @@ function startDaemon() {
           targetHost,
           targetPort,
           timeoutMs: 12000,
-          maxAttempts: 3,
+          maxAttempts: 2,
           isAborted: () => clientSocket.destroyed
         });
         if (clientSocket.destroyed) {
           upstream.destroy();
           return;
         }
+        clearDynamicDeadHost(targetHost);
         trackSocket(upstream);
         recordHostTraffic(targetHost, 0, 0, true, true);
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -712,7 +863,11 @@ function startDaemon() {
         upstream.on('data', chunk => { recordHostTraffic(targetHost, chunk.length, 0, true); addTraffic(profileId, chunk.length, 0, true); });
         clientSocket.on('data', chunk => { recordHostTraffic(targetHost, 0, chunk.length, true); addTraffic(profileId, 0, chunk.length, true); });
         bridgeTunnelSockets(clientSocket, upstream);
-      } catch (_) {
+      } catch (err) {
+        const errMsg = String(err?.message || '');
+        if (err?.isTargetError || /TARGET_RESOLVE_FAILED/.test(errMsg)) {
+          recordTargetResolveFailure(targetHost, errMsg);
+        }
         clientSocket.destroy();
       }
     });
@@ -804,7 +959,7 @@ function startDaemon() {
       res.end(JSON.stringify(obj));
     };
 
-    if (req.method === 'GET' && req.url === '/ping') {
+    if (req.method === 'GET' && (req.url === '/ping' || req.url === '/status')) {
       const tunnelList = [];
       for (const [pid, t] of tunnels.entries()) {
         if (t && t.port) {
@@ -820,7 +975,8 @@ function startDaemon() {
         enabled: cachedSettings.enabled,
         tunnelCount: tunnelList.length,
         tunnels: tunnelList,
-        topHosts: getTopHosts(15)
+        topHosts: getTopHosts(15),
+        deadHosts: getDeadHosts(20)
       });
     }
 
@@ -857,6 +1013,46 @@ function startDaemon() {
           });
         }
 
+        if (req.method === 'POST' && req.url === '/probe-upstream') {
+          const profileId = String(body.profileId || '').trim();
+          const targetHost = String(body.targetHost || 'www.aetheria-online.in.th').trim() || 'www.aetheria-online.in.th';
+          const targetPort = Number(body.targetPort) || 443;
+          const timeoutMs = Math.max(1500, Math.min(10000, Number(body.timeoutMs) || 4500));
+          if (!profileId) return sendJson({ ok: false, error: 'MISSING_PROFILE_ID' }, 400);
+          const lease = getLeaseForProfile(profileId);
+          if (!lease || !lease.assigned) {
+            return sendJson({ ok: false, missingLease: true, error: 'MISSING_LEASE' });
+          }
+          if (lease.useHomeIp || lease.directHomeIp) {
+            return sendJson({ ok: true, mode: 'home-ip', ip: lease.ip || 'home', latencyMs: 0 });
+          }
+          if (isProxyBlocked(lease)) {
+            return sendJson({ ok: false, ip: lease.ip || lease.proxyHost, error: 'PROXY_BLOCKED' });
+          }
+          const startAt = Date.now();
+          try {
+            const { socket } = await connectUpstream({
+              lease,
+              targetHost,
+              targetPort,
+              timeoutMs,
+              maxAttempts: 1
+            });
+            try { socket.destroy(); } catch (_) {}
+            return sendJson({
+              ok: true,
+              ip: lease.ip || lease.proxyHost,
+              latencyMs: Math.max(0, Date.now() - startAt)
+            });
+          } catch (probeErr) {
+            return sendJson({
+              ok: false,
+              ip: lease.ip || lease.proxyHost,
+              error: probeErr?.message || 'UPSTREAM_PROBE_FAILED'
+            });
+          }
+        }
+
         if (req.method === 'POST' && req.url === '/reset-sockets') {
           if (body.all === true) {
             let total = 0;
@@ -882,6 +1078,8 @@ function startDaemon() {
           return sendJson({
             ok: true,
             byProfile: drained,
+            topHosts: getTopHosts(15),
+            deadHosts: getDeadHosts(20),
             assetCacheStatus: assetCache ? assetCache.getStatus() : null
           });
         }
@@ -901,7 +1099,7 @@ function startDaemon() {
 
   controlServer.on('error', () => {
     // Another daemon instance is already listening on controlPort
-    process.exit(0);
+    if (!overrideCfg) process.exit(0);
   });
 
   controlServer.listen(cfg.controlPort, '127.0.0.1');
@@ -933,10 +1131,36 @@ function startDaemon() {
     }
   }, 10000);
   watchdog.unref?.();
+
+  return {
+    close: () => {
+      clearInterval(watchdog);
+      for (const t of tunnels.values()) {
+        for (const s of (t.sockets || [])) { try { s.destroy(); } catch (_) {} }
+        try { t.server?.closeAllConnections?.(); } catch (_) {}
+        try { t.server?.close(); } catch (_) {}
+      }
+      tunnels.clear();
+      try { assetCache?.dispose?.(); } catch (_) {}
+      try { controlServer.closeAllConnections?.(); } catch (_) {}
+      try { controlServer.close(); } catch (_) {}
+    }
+  };
 }
 
 if (require.main === module) {
   startDaemon();
 }
 
-module.exports = { startDaemon, DEFAULT_CONTROL_PORT, computePreferredTunnelPort };
+module.exports = {
+  startDaemon,
+  DAEMON_VERSION,
+  DEFAULT_CONTROL_PORT,
+  computePreferredTunnelPort,
+  CORE_LIVE_HOSTS,
+  isCoreLiveHost,
+  isGameOrIpCheckHost,
+  parseConnectAuthority,
+  bridgeTunnelSockets,
+  connectUpstream
+};

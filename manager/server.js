@@ -8303,7 +8303,7 @@ const remoteFleet = createRemoteFleetService({
       discordService.setDeviceNickname(clean);
     }
   },
-  managerVersion: '4.63.19'
+  managerVersion: '4.63.25'
 });
 humanCheckSolver.addAccountChangedListener?.(() => { remoteFleet.poke(); });
 
@@ -8332,7 +8332,7 @@ const fleetZenyService = createFleetZenyConsolidationService({
   humanCheckSolver,
   getEffectiveDeviceNickname,
   os,
-  managerVersion: '4.63.19',
+  managerVersion: '4.63.25',
   runningProcesses,
   isProcessAlive,
   browserMode,

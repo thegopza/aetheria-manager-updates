@@ -3053,6 +3053,7 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
       t.unref?.();
     };
     try {
+      try { screenProxy?.resetProfileSockets?.(c.profileId); } catch (_) {}
       await ensureSessionHooks(c.sessionId, c.profileId, c).catch(() => {});
       await send('Page.reload', { ignoreCache: false }, c.sessionId, isRealSession ? 3000 : 8000);
       schedulePostReloadInject();
@@ -3219,6 +3220,27 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
     });
   }
 
+  function parseSingleByteRange(rangeHeader, totalSize) {
+    const size = Number(totalSize);
+    if (!rangeHeader || !Number.isFinite(size) || size <= 0) return null;
+    const raw = String(rangeHeader).trim();
+    if (!raw || raw.includes(',')) return null;
+    const m = raw.match(/^bytes=(\d*)-(\d*)$/i);
+    if (!m || (!m[1] && !m[2])) return null;
+    let start, end;
+    if (!m[1]) {
+      const suffix = Number(m[2]);
+      if (!Number.isFinite(suffix) || suffix <= 0) return null;
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(m[1]);
+      end = m[2] ? Math.min(size - 1, Number(m[2])) : (size - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || start > end) return null;
+    return { start, end };
+  }
+
   listeners.add(msg => {
     if (!msg.sessionId) return;
     if (msg.method === 'Fetch.requestPaused' && msg.params?.requestId) {
@@ -3252,23 +3274,51 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
         }, msg.sessionId, 3000).catch(() => continuePausedRequest(requestId, msg.sessionId));
         return;
       }
-      if (!hasRangeHeader && effectiveAssetCache && effectiveAssetCache.isEnabled() && reqMethod === 'GET' && effectiveAssetCache.isCacheableAssetUrl(reqUrl)) {
+      if (effectiveAssetCache && effectiveAssetCache.isEnabled() && reqMethod === 'GET' && effectiveAssetCache.isCacheableAssetUrl(reqUrl)) {
         effectiveAssetCache.getOrFetch(reqUrl).then(cached => {
-          if (cached && cached.ok && cached.base64) {
-            return send('Fetch.fulfillRequest', {
-              requestId,
-              responseCode: 200,
-              responseHeaders: [
-                { name: 'Content-Type', value: cached.mimeType || 'application/octet-stream' },
-                { name: 'Content-Length', value: String(cached.size || 0) },
-                { name: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
-                { name: 'Access-Control-Allow-Origin', value: '*' },
-                { name: 'Access-Control-Allow-Methods', value: 'GET, HEAD, OPTIONS' },
-                { name: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
-                { name: 'X-Pmhee-Asset-Cache', value: cached.hit ? 'HIT' : 'MISS-DIRECT' }
-              ],
-              body: cached.base64
-            }, msg.sessionId, 12000);
+          if (cached && cached.ok) {
+            const cacheHeader = cached.hit ? 'HIT' : 'MISS-DIRECT';
+            if (hasRangeHeader) {
+              const range = parseSingleByteRange(reqHeaders.Range || reqHeaders.range, cached.size);
+              const fullBuf = range ? (cached.buffer || (cached.base64 ? Buffer.from(cached.base64, 'base64') : null)) : null;
+              if (range && fullBuf && fullBuf.length >= range.end + 1) {
+                const slice = fullBuf.subarray(range.start, range.end + 1);
+                return send('Fetch.fulfillRequest', {
+                  requestId,
+                  responseCode: 206,
+                  responseHeaders: [
+                    { name: 'Content-Type', value: cached.mimeType || 'application/octet-stream' },
+                    { name: 'Accept-Ranges', value: 'bytes' },
+                    { name: 'Content-Range', value: `bytes ${range.start}-${range.end}/${cached.size}` },
+                    { name: 'Content-Length', value: String(slice.length) },
+                    { name: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+                    { name: 'Access-Control-Allow-Origin', value: '*' },
+                    { name: 'Access-Control-Allow-Methods', value: 'GET, HEAD, OPTIONS' },
+                    { name: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+                    { name: 'X-Pmhee-Asset-Cache', value: cacheHeader }
+                  ],
+                  body: slice.toString('base64')
+                }, msg.sessionId, 12000);
+              }
+              return continuePausedRequest(requestId, msg.sessionId);
+            }
+            if (cached.base64) {
+              return send('Fetch.fulfillRequest', {
+                requestId,
+                responseCode: 200,
+                responseHeaders: [
+                  { name: 'Content-Type', value: cached.mimeType || 'application/octet-stream' },
+                  { name: 'Accept-Ranges', value: 'bytes' },
+                  { name: 'Content-Length', value: String(cached.size || 0) },
+                  { name: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+                  { name: 'Access-Control-Allow-Origin', value: '*' },
+                  { name: 'Access-Control-Allow-Methods', value: 'GET, HEAD, OPTIONS' },
+                  { name: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+                  { name: 'X-Pmhee-Asset-Cache', value: cacheHeader }
+                ],
+                body: cached.base64
+              }, msg.sessionId, 12000);
+            }
           }
           return continuePausedRequest(requestId, msg.sessionId);
         }).catch(() => continuePausedRequest(requestId, msg.sessionId));
@@ -4277,6 +4327,7 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
       // Migrate from default or dead-port context to isolated proxy BrowserContext while preserving window bounds
       if (tunnelInfo && tunnelInfo.proxyServerUrl) {
         try {
+          try { screenProxy?.resetProfileSockets?.(c.profileId); } catch (_) {}
           const oldBrowserContextId = c.browserContextId || null;
           let savedBounds = null;
           let savedCookies = [];

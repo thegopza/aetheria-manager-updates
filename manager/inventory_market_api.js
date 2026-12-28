@@ -487,7 +487,7 @@ function buildInventoryCode() {
           levelReq: r.levelReq || 0, jobs: r.jobs || null, rarity: r.rarity || 'common', slots: r.slots || 0,
           cards: r.cards || [], attributes: r.attributes || [], affixes: r.affixes || [], effects: r.effects || [],
           maxStack: r.maxStack ?? null, usable: !!r.usable, destroyable: r.destroyable !== false,
-          locked: !!r.locked, icon: icon(r, r.name || b.name)
+          locked: !!r.locked, bound: !!r.bound, icon: icon(r, r.name || b.name)
         };
       })
     };
@@ -769,6 +769,7 @@ function buildMarketCode(p) {
         if (!room || !room.connection?.isOpen) return { success: false, error: 'ไม่ได้เชื่อมต่อเกม' };
         const found = (${FIND_ITEM_JS})(${slot}, ${itemId});
         if (found.error) return { success: false, error: found.error };
+        if (found.raw && found.raw.bound) return { success: false, error: 'ไอเทมนี้ผูกบัญชี ลงขายในตลาดไม่ได้' };
         if (found.raw.locked) return { success: false, error: 'ไอเทมถูกล็อคอยู่ ปลดล็อคก่อนลงขาย' };
         const before = Number(found.b.qty) || 0;
         if (${qty} > before) return { success: false, error: 'จำนวนเกินที่มีในกระเป๋า' };
@@ -2670,7 +2671,7 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
 
           const bag = (typeof window.getBagItems === 'function') ? window.getBagItems() : [];
           const candidates = bag.filter(b => {
-            if (!b || b.locked || b.equipped) return false;
+            if (!b || b.locked || b.equipped || b.bound || (b.raw && b.raw.bound)) return false;
             if (typeof window.isStashOnlyItem === 'function' && window.isStashOnlyItem(b.name)) return false;
             if (typeof window.shouldKeepGearByStatRule === 'function' && window.shouldKeepGearByStatRule(b)) return false;
             const bId = Number((b.raw && b.raw.itemId) ?? b.id) || 0;
@@ -2816,7 +2817,7 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
             if (activeList.length >= activeLimit) break;
             const freshBag = (typeof window.getBagItems === 'function') ? window.getBagItems() : [];
             const matchingSlots = freshBag.filter(b => {
-              if (!b || b.locked || b.equipped) return false;
+              if (!b || b.locked || b.equipped || b.bound || (b.raw && b.raw.bound)) return false;
               const bId = Number((b.raw && b.raw.itemId) ?? b.id) || 0;
               const bRef = Number(b.refine || (b.raw && b.raw.refine) || 0);
               const bNorm = String(b.name || '').trim().toLowerCase();

@@ -227,6 +227,10 @@ function loadPresets() {
             enabled: false,
             rules: []
           },
+          freeGearConfig: {
+            enabled: true,
+            armorSet: "auto"
+          },
           authConfig: {
             enabled: true,
             autoResumeBot: true,
@@ -2566,6 +2570,36 @@ function buildClientActionEvalCode(payload) {
       if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
       return { success: true };
     })()`;
+  } else if (payload.type === 'update-free-gear') {
+    const rawCfg = payload.config || {};
+    const validSets = ['auto', 'imperial', 'swift_gale', 'arcane_weave', 'rune_mystic'];
+    const patch = {};
+    if (rawCfg.enabled !== undefined) patch.enabled = !!rawCfg.enabled;
+    if (rawCfg.armorSet !== undefined) patch.armorSet = validSets.includes(String(rawCfg.armorSet)) ? String(rawCfg.armorSet) : 'auto';
+    return `(() => {
+      const patch = ${JSON.stringify(patch)};
+      const validSets = ['auto', 'imperial', 'swift_gale', 'arcane_weave', 'rune_mystic'];
+      if (typeof window.setFreeGearConfig === 'function') {
+        window.setFreeGearConfig(patch);
+      } else {
+        let cur = (window.__freeGearConfig && typeof window.__freeGearConfig === 'object') ? window.__freeGearConfig : null;
+        if (!cur) {
+          try { cur = JSON.parse(localStorage.getItem('pelican_free_gear_cfg') || '{}') || {}; } catch (_) { cur = {}; }
+        }
+        const next = Object.assign({ enabled: true, armorSet: 'auto' }, cur, patch);
+        next.enabled = next.enabled !== false;
+        next.armorSet = validSets.includes(String(next.armorSet)) ? String(next.armorSet) : 'auto';
+        window.__freeGearConfig = next;
+        try { localStorage.setItem('pelican_free_gear_cfg', JSON.stringify(next)); } catch (_) {}
+      }
+      const cfgNow = window.__freeGearConfig || { enabled: true, armorSet: 'auto' };
+      const enEl = document.getElementById('p-free-gear-enabled');
+      if (enEl) enEl.checked = cfgNow.enabled !== false;
+      const setEl = document.getElementById('p-free-gear-armor-set');
+      if (setEl) setEl.value = cfgNow.armorSet || 'auto';
+      if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
+      return { success: true, config: cfgNow };
+    })()`;
   } else if (payload.type === 'apply-autoconfig-now') {
     return `(async () => {
       if (typeof window.applyPelicanSettings === 'function') window.applyPelicanSettings(true);
@@ -3141,9 +3175,9 @@ function buildStashTradeSyncEvalCode(cfg) {
       const matched = [];
       let totalQty = 0, totalWeight = 0;
       for (const it of bag) {
-        if (!it || it.locked || it.equipped) continue;
+        if (!it || it.locked || it.equipped || it.bound) continue;
         const raw = it.raw || it;
-        if (raw.locked || raw.equipped) continue;
+        if (raw.locked || raw.equipped || raw.bound) continue;
         if (!window.matchesStashItemList(raw, list)) continue;
         const qty = Math.max(1, Number(it.qty ?? raw.qty ?? 1) || 1);
         const unitW = Math.max(0, Number(raw.weight ?? it.weight ?? 1) || 1);
@@ -3350,9 +3384,9 @@ async function ensureClientConsolidationItemHelpers(port, cfg = null) {
       let totalQty = 0;
       let totalWeight = 0;
       for (const it of bag) {
-        if (!it || it.locked || it.equipped) continue;
+        if (!it || it.locked || it.equipped || it.bound) continue;
         const raw = it.raw || it;
-        if (raw.locked || raw.equipped) continue;
+        if (raw.locked || raw.equipped || raw.bound) continue;
         if (!window.matchesStashItemList(raw, list)) continue;
         const qty = Math.max(1, Number(it.qty ?? raw.qty ?? 1) || 1);
         const unitW = Math.max(0, Number(raw.weight ?? it.weight ?? 1) || 1);
@@ -11723,6 +11757,14 @@ public class PmFocus {
         ultraLowSpecEnabled: window.__ultraLowSpecEnabled !== false,
         autoConfigCharEnabled: window.__autoConfigCharEnabled !== false,
         autoMuteDisplayEnabled: window.__autoMuteDisplayEnabled !== false,
+        freeGearConfig: (window.__freeGearConfig && typeof window.__freeGearConfig === 'object')
+          ? {
+              enabled: window.__freeGearConfig.enabled !== false,
+              armorSet: ['auto', 'imperial', 'swift_gale', 'arcane_weave', 'rune_mystic'].includes(String(window.__freeGearConfig.armorSet))
+                ? String(window.__freeGearConfig.armorSet)
+                : 'auto'
+            }
+          : { enabled: true, armorSet: 'auto' },
         authConfig: {
           enabled: !!auth.enabled,
           username: auth.username || (document.getElementById('p-auth-user')?.value) || '',

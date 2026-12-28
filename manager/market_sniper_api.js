@@ -1092,7 +1092,7 @@ function createMarketSniperService({
           const findMatchingInBag = () => {
             const bag = (typeof window.getBagItems === 'function') ? window.getBagItems() : [];
             return bag.filter(b => {
-              if (!b || b.locked) return false;
+              if (!b || b.locked || b.bound || (b.raw && b.raw.bound)) return false;
               const bId = Number((b.raw && b.raw.itemId) ?? b.id);
               const bRef = Number(b.refine || (b.raw && b.raw.refine) || 0);
               if (bId === Number(targetInfo.itemId) && bRef === Number(targetInfo.refine)) return true;
@@ -3499,7 +3499,7 @@ function createMarketSniperService({
               for (let u = 0; u < toPostCount; u++) {
                 const bag = (typeof window.getBagItems === 'function') ? window.getBagItems() : [];
                 const candidates = bag
-                  .filter(b => b && !b.locked && String(b.name || '').trim().toLowerCase() === norm && (Number(b.qty) || 0) >= 1)
+                  .filter(b => b && !b.locked && !b.bound && !(b.raw && b.raw.bound) && String(b.name || '').trim().toLowerCase() === norm && (Number(b.qty) || 0) >= 1)
                   .sort((a, b) => (Number(b.qty) || 1) - (Number(a.qty) || 1));
                 const targetSlot = candidates[0];
                 if (!targetSlot) break;
@@ -4304,7 +4304,7 @@ function createMarketSniperService({
           let slotsLeft = grp.listingsLimit;
           while (remQty > 0 && slotsLeft > 0) {
             const bag = (typeof window.getBagItems === 'function') ? window.getBagItems() : [];
-            const slotObj = bag.find(b => b && !b.locked && String(b.name || '').trim().toLowerCase() === grp.nameLower && (Number(b.qty) || 0) > 0);
+            const slotObj = bag.find(b => b && !b.locked && !b.bound && !(b.raw && b.raw.bound) && String(b.name || '').trim().toLowerCase() === grp.nameLower && (Number(b.qty) || 0) > 0);
             if (!slotObj) break;
             const slotQty = Number(slotObj.qty) || 1;
             const postQty = grp.singleUnit ? 1 : Math.min(grp.batchQty, remQty, slotQty);

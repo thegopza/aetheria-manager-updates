@@ -8170,6 +8170,7 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
   const shop = clientData?.shopConfig || {};
   const travel = clientData?.travelConfig || {};
   const humanize = clientData?.humanizeConfig || {};
+  const freeGear = Object.assign({ enabled: true, armorSet: 'auto' }, clientData?.freeGearConfig || {});
   const igAuto = Object.assign({
     basicAttack: true,
     targetOrder: DEFAULT_WEB_INGAME_AUTO_ORDER.slice(),
@@ -9105,6 +9106,27 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
                         </label>
                         <button class="p-btn" id="p-btn-apply-autoconfig" style="background: linear-gradient(135deg, #ca8a04, #eab308); color: #000; font-size: 10px; font-weight: bold; padding: 5px; margin-top: 6px;">⚡ สั่งตั้งค่าระยะล่า + สกิล + ปิดประกาศเดี๋ยวนี้</button>
                     </div>
+
+                    <div class="p-card" style="border-color: rgba(244, 114, 182, 0.45); background: rgba(244, 114, 182, 0.06);">
+                        <div style="font-size: 10.5px; font-weight: bold; color: #f472b6; margin-bottom: 4px;">🎁 ใส่ไอเทมแจกฟรี (กล่องเลเวล + เจมฟรี 3%)</div>
+                        <label class="p-check-box" style="color: #fbcfe8;">
+                            <input type="checkbox" id="p-free-gear-enabled" ${freeGear.enabled !== false ? "checked" : ""}>
+                            <span><b>เปิดกล่องเลเวล + ใส่ของ/เจมฟรีอัตโนมัติ</b></span>
+                        </label>
+                        <div class="p-row" style="margin-top: 4px;">
+                            <span style="font-size: 10px; color: #cbd5e1;">ชุดเกราะจากกล่อง:</span>
+                            <select id="p-free-gear-armor-set" style="background: #0f172a; border: 1px solid rgba(244, 114, 182, 0.5); color: #fff; border-radius: 4px; font-size: 10px; padding: 2px 5px; max-width: 155px;">
+                                <option value="auto" ${(freeGear.armorSet || 'auto') === 'auto' ? 'selected' : ''}>อัตโนมัติตามอาชีพ/Plan</option>
+                                <option value="imperial" ${freeGear.armorSet === 'imperial' ? 'selected' : ''}>Imperial (ลดดาเมจ/ถึก)</option>
+                                <option value="swift_gale" ${freeGear.armorSet === 'swift_gale' ? 'selected' : ''}>Swift Gale (AGI/FLEE)</option>
+                                <option value="arcane_weave" ${freeGear.armorSet === 'arcane_weave' ? 'selected' : ''}>Arcane Weave (เวท/ร่ายไว)</option>
+                                <option value="rune_mystic" ${freeGear.armorSet === 'rune_mystic' ? 'selected' : ''}>Rune Mystic (กันเวท)</option>
+                            </select>
+                        </div>
+                        <div style="font-size: 9px; color: #94a3b8; margin-top: 3px; line-height: 1.3;">
+                            ใส่เฉพาะช่องที่ว่างหรือยังไม่ได้ใส่ของถาวร/การ์ด — เมื่อเงินถึง Plan จะสลับเป็นของตามแผนให้เอง
+                        </div>
+                    </div>
                     
                     <div class="p-card" style="border-color: rgba(168, 85, 247, 0.35); background: rgba(168, 85, 247, 0.05);">
                         <span style="font-size: 10.5px; font-weight: bold; color: #c084fc;">💾 สำรอง & ถ่ายโอนการตั้งค่า (Settings & Config)</span>
@@ -9892,6 +9914,19 @@ async function openWebBotHUD(profileId) {
     };
   }
 
+  const freeGearEnEl = hudEl.querySelector('#p-free-gear-enabled');
+  if (freeGearEnEl) {
+    freeGearEnEl.onchange = () => {
+      sendWebHudAction(profileId, { type: 'update-free-gear', config: { enabled: !!freeGearEnEl.checked } });
+    };
+  }
+  const freeGearSetEl = hudEl.querySelector('#p-free-gear-armor-set');
+  if (freeGearSetEl) {
+    freeGearSetEl.onchange = () => {
+      sendWebHudAction(profileId, { type: 'update-free-gear', config: { armorSet: String(freeGearSetEl.value || 'auto') } });
+    };
+  }
+
   // Market sniper filter (each control sends only its own key)
   const MK_FIELDS = [['#p-mk-search-query', 'q', 'text'], ['#p-mk-cat-select', 'category', 'text'], ['#p-mk-kind-select', 'kind', 'text'],
     ['#p-mk-min-refine', 'minRefine', 'int'], ['#p-mk-max-price', 'maxPrice', 'int'], ['#p-mk-stat1-type', 'statType1', 'text'],
@@ -10530,6 +10565,10 @@ function populateWebHudData(profileId, data) {
   syncCb('#p-ultra-low-spec', data.ultraLowSpecEnabled !== false);
   syncCb('#p-auto-config-char', data.autoConfigCharEnabled !== false);
   syncCb('#p-auto-mute-display', data.autoMuteDisplayEnabled !== false);
+  const fg = data.freeGearConfig || {};
+  syncCb('#p-free-gear-enabled', fg.enabled !== false);
+  const fgSetEl = hud.querySelector('#p-free-gear-armor-set');
+  if (fgSetEl && fg.armorSet && !isCtrlBusy(fgSetEl)) fgSetEl.value = fg.armorSet;
 
   // Auth
   const auth = data.authConfig || {};

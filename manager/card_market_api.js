@@ -514,7 +514,8 @@ function migrateCorruptedCardSellModesOnce({
 
 const BUSY_FLAGS = [
   '__isConsolidating', '__isShopping', '__isAutoSellingNow', '__isManualSelling',
-  '__isStoring', '__isMarketScanning', '__isChangingJob', '__isGearRefining', '__isWeightScrollBusy'
+  '__isStoring', '__isMarketScanning', '__isChangingJob', '__isGearRefining', '__isWeightScrollBusy',
+  '__isCardBookBusy', '__planMarketBuyInFlight'
 ];
 
 function loadLocalCache() {
@@ -1643,7 +1644,8 @@ function createCardMarketService({
     start,
     stop,
     buildFullState,
-    runScanCycle
+    runScanCycle,
+    getCachedPriceMap: () => Object.assign({}, localCache.prices)
   };
 }
 

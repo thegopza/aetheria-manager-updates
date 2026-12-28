@@ -89,6 +89,7 @@ const { createPartyService } = require("./party_api");
 const { createPremiumService } = require("./premium_api");
 const { createGuildService } = require("./guild_api");
 const { createCardMarketService } = require("./card_market_api");
+const { createCardBookService } = require("./card_book_api");
 const { createMarketSniperService } = require("./market_sniper_api");
 const { createTowerCarryService } = require("./tower_carry");
 const { createBotAutoUpdater } = require("./bot_auto_update");
@@ -6305,6 +6306,18 @@ const cardMarketService = createCardMarketService({
 });
 cardMarketService.start();
 
+// Auto Card Book Buyer & Depositor (manager/card_book_api.js)
+const cardBookService = createCardBookService({
+  loadProfiles,
+  evalProfilePort,
+  queryProfileState: async (p) => (p && p.debugPort) ? await queryClientState(p.debugPort) : null,
+  getCardPriceMap: () => cardMarketService.getCachedPriceMap(),
+  getGameItems,
+  isBusy: () => botAutoUpdater.isBusy() || consolidationState.running || Boolean(typeof fleetZenyService !== 'undefined' && fleetZenyService && fleetZenyService.getState()?.running),
+  configFile: path.join(__dirname, "data", "card_book_config.json")
+});
+cardBookService.start();
+
 // Centralized Market Misprice Sniper & Auto-Flip Engine (manager/market_sniper_api.js)
 const marketSniperService = createMarketSniperService({
   loadProfiles,
@@ -8810,6 +8823,8 @@ const server = http.createServer(async (req, res) => {
   if (await guildService.handleRoute(req, res, pathname, sendJSON)) return;
   // Card Market Price & Farm Map Switcher — see card_market_api.js
   if (await cardMarketService.handleRoute(req, res, pathname, sendJSON)) return;
+  // Auto Card Book Buyer & Depositor — see card_book_api.js
+  if (await cardBookService.handleRoute(req, res, pathname, sendJSON)) return;
   // Centralized Market Misprice Sniper & Auto-Flip — see market_sniper_api.js
   if (await marketSniperService.handleRoute(req, res, pathname, sendJSON)) return;
   // Endless Tower 100-Floor Carry System — see tower_carry.js

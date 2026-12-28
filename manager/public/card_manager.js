@@ -4,6 +4,10 @@
   'use strict';
 
   const API = (typeof API_BASE === 'string' ? API_BASE : '') + '/api/cards';
+  const BOOK_API = (typeof API_BASE === 'string' ? API_BASE : '') + '/api/card-book';
+  const STORAGE_ACTIVE_TAB_KEY = 'pelican_cd_active_tab';
+  const STORAGE_CB_ONLINE_ONLY_KEY = 'pelican_cb_online_only';
+  const CB_PRICE_PRESETS = [0.5, 1, 2, 5, 10];
 
   const CARD_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -104,6 +108,57 @@
   let slotFilter = 'all';
   let minMonsterLv = null;
   let maxMonsterLv = null;
+
+  // Active drawer tab ('market' | 'book')
+  function loadSavedActiveTab() {
+    try {
+      const v = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY);
+      if (v === 'book' || v === 'market') return v;
+    } catch (_) {}
+    return 'market';
+  }
+  function loadSavedCbOnlineOnly() {
+    try {
+      const v = localStorage.getItem(STORAGE_CB_ONLINE_ONLY_KEY);
+      if (v === '0') return false;
+      if (v === '1') return true;
+    } catch (_) {}
+    return true;
+  }
+
+  let activeTab = loadSavedActiveTab();
+  let cbOnlineOnly = loadSavedCbOnlineOnly();
+  let cbSearchQuery = '';
+  let cbHistoryCollapsed = false;
+  let cbSettingsDirty = false;
+  let cbSavingSettings = false;
+  let cbScanningAll = false;
+  const cbScanningIds = new Set();
+  const cbRunningIds = new Set();
+  const cbExpandedIds = new Set();
+  let cbPollTimer = null;
+  let cbLastSaveText = '';
+  let cbState = {
+    loaded: false,
+    settings: {
+      maxPriceMillion: 1,
+      maxPriceZeny: 1000000,
+      reserveZeny: 200000,
+      buyCooldownSec: 20,
+      depositExistingInBag: true,
+      includeNightAlbum: true
+    },
+    summary: {
+      enabledCount: 0,
+      onlineCount: 0,
+      totalBought: 0,
+      totalDeposited: 0,
+      totalSpent: 0,
+      totalCatalogCards: 0
+    },
+    profiles: [],
+    history: []
+  };
 
   function getCardMonsterLevels(c) {
     const lvs = [];
@@ -394,18 +449,29 @@
       <header class="cd-head">
         <div class="cd-head-icon">${CARD_SVG}</div>
         <div class="cd-head-title">
-          <h2>🃏 เช็คราคาการ์ด & เปลี่ยนแมพฟาร์ม</h2>
-          <p>ติ๊กเลือกได้หลายการ์ดเพื่อเฉลี่ยจอฟาร์มอัตโนมัติ · ซิงค์ราคากลางทุกเครื่อง</p>
+          <h2 id="cd-head-h2">🃏 เช็คราคาการ์ด & เปลี่ยนแมพฟาร์ม</h2>
+          <p id="cd-head-sub">ติ๊กเลือกได้หลายการ์ดเพื่อเฉลี่ยจอฟาร์มอัตโนมัติ · ซิงค์ราคากลางทุกเครื่อง</p>
         </div>
-        <button class="cd-top-farm-btn" id="cd-top-farm-btn" type="button" title="เปิดแผงเลือกจอและเฉลี่ยจอไปฟาร์มตามการ์ดที่เลือก">🗺️ เปลี่ยนแมพฟาร์ม</button>
-        <button class="cd-scan-btn" id="cd-scan-btn" type="button" title="สแกนราคาการ์ดในตลาดและอัปเดตขึ้นฐานข้อมูลกลางทันที">🔄 เช็คราคา</button>
+        <button class="cd-top-farm-btn cd-market-only" id="cd-top-farm-btn" type="button" title="เปิดแผงเลือกจอและเฉลี่ยจอไปฟาร์มตามการ์ดที่เลือก">🗺️ เปลี่ยนแมพฟาร์ม</button>
+        <button class="cd-scan-btn cd-market-only" id="cd-scan-btn" type="button" title="สแกนราคาการ์ดในตลาดและอัปเดตขึ้นฐานข้อมูลกลางทันที">🔄 เช็คราคา</button>
         <button class="cd-close" id="cd-close" type="button" aria-label="ปิด">✕</button>
       </header>
 
+      <nav class="cd-mode-switcher" id="cd-mode-switcher" role="tablist" aria-label="โหมดจัดการการ์ด">
+        <button type="button" class="cd-mode-tab${activeTab === 'market' ? ' on' : ''}" id="cd-mode-market" data-cd-tab="market" role="tab" aria-selected="${activeTab === 'market' ? 'true' : 'false'}">
+          <span>🃏 ราคา &amp; ฟาร์มการ์ด</span>
+        </button>
+        <button type="button" class="cd-mode-tab${activeTab === 'book' ? ' on' : ''}" id="cd-mode-book" data-cd-tab="book" role="tab" aria-selected="${activeTab === 'book' ? 'true' : 'false'}">
+          <span>📖 ซื้อการ์ดยัดสมุด</span>
+          <span class="cd-mode-badge" id="cd-mode-book-badge"></span>
+        </button>
+      </nav>
+
+      <div class="cd-market-pane" id="cd-market-pane">
       <section class="cd-summary">
         <div class="cd-sum-box">
           <span>การ์ดที่มีวางขาย</span>
-          <b id="cd-sum-listed">0 / 66 ใบ</b>
+          <b id="cd-sum-listed">0 / 183 ใบ</b>
           <small id="cd-sum-updated">กำลังโหลดข้อมูล...</small>
         </div>
         <div class="cd-sum-box">
@@ -452,7 +518,7 @@
             <button type="button" class="cd-lv-preset" data-lv-min="76" data-lv-max="" title="มอนสเตอร์ Lv. 76 ขึ้นไป">76+</button>
           </div>
           <button type="button" class="cd-lv-clear" id="cd-lv-clear" hidden title="ล้างตัวกรองเลเวลมอนสเตอร์">✕</button>
-          <span class="cd-lv-count" id="cd-lv-count">66 ใบ</span>
+          <span class="cd-lv-count" id="cd-lv-count">183 ใบ</span>
         </div>
         <div class="cd-slots-row">
           <div class="cd-slots" id="cd-slots">${slotPillsHtml}</div>
@@ -466,6 +532,101 @@
       </div>
 
       <div class="cd-list" id="cd-list"></div>
+      </div>
+
+      <div class="cd-book-pane" id="cd-book-pane" hidden>
+        <section class="cb-summary" id="cb-summary">
+          <div class="cd-sum-box">
+            <span>เปิดใช้งาน</span>
+            <b id="cb-sum-enabled">0 / 0 จอ</b>
+            <small id="cb-sum-online">ออนไลน์ 0 จอ</small>
+          </div>
+          <div class="cd-sum-box">
+            <span>ซื้อเข้าสมุดแล้ว</span>
+            <b id="cb-sum-bought">0 ใบ</b>
+            <small>เฉพาะการ์ด 0 ดาวซื้อทันที</small>
+          </div>
+          <div class="cd-sum-box">
+            <span>ยัดจากกระเป๋า</span>
+            <b id="cb-sum-deposited">0 ใบ</b>
+            <small>รวมทุกจอที่บันทึกไว้</small>
+          </div>
+          <div class="cd-sum-box">
+            <span>ยอดใช้จ่ายรวม</span>
+            <b id="cb-sum-spent">0 z</b>
+            <small id="cb-sum-catalog">สมุดทั้งหมด — ใบ</small>
+          </div>
+        </section>
+
+        <section class="cb-settings-card" id="cb-settings-card">
+          <div class="cb-settings-head">
+            <span class="cb-settings-title">⚙️ ตั้งค่ารวมระบบซื้อการ์ดยัดสมุด</span>
+            <span class="cb-save-status" id="cb-save-status"></span>
+          </div>
+
+          <div class="cb-price-row">
+            <label class="cb-field cb-field-wide" for="cb-max-price-m">
+              <span class="cb-field-lbl">เพดานราคาสูงสุดต่อใบ (M Zeny)</span>
+              <div class="cb-inp-unit-wrap">
+                <input type="number" class="cb-inp" id="cb-max-price-m" step="0.1" min="0.01" max="500" value="1">
+                <span class="cb-unit">M</span>
+                <span class="cb-price-preview" id="cb-max-price-preview">= 1,000,000 z</span>
+              </div>
+            </label>
+            <div class="cb-presets" id="cb-price-presets">
+              ${CB_PRICE_PRESETS.map(v => `<button type="button" class="cb-preset-chip" data-cb-preset="${v}">${v}M</button>`).join('')}
+            </div>
+          </div>
+
+          <div class="cb-secondary-row">
+            <label class="cb-field" for="cb-reserve-zeny">
+              <span class="cb-field-lbl">เหลือเงินติดตัวขั้นต่ำ (z)</span>
+              <input type="number" class="cb-inp" id="cb-reserve-zeny" step="10000" min="0" value="200000">
+            </label>
+            <label class="cb-field" for="cb-cooldown-sec">
+              <span class="cb-field-lbl">เว้นระยะซื้อ (วิ)</span>
+              <input type="number" class="cb-inp" id="cb-cooldown-sec" step="1" min="5" max="3600" value="20">
+            </label>
+          </div>
+
+          <div class="cb-toggles-row">
+            <label class="cb-check-pill">
+              <input type="checkbox" id="cb-deposit-bag" checked>
+              <span>ยัดการ์ด 0 ดาวที่มีในกระเป๋าก่อน</span>
+            </label>
+            <label class="cb-check-pill">
+              <input type="checkbox" id="cb-include-night" checked>
+              <span>รวมสมุดการ์ด Night</span>
+            </label>
+            <label class="cb-check-pill online-pill">
+              <input type="checkbox" id="cb-online-only"${cbOnlineOnly ? ' checked' : ''}>
+              <span>แสดงเฉพาะจอออนไลน์</span>
+            </label>
+          </div>
+
+          <div class="cb-actions-row">
+            <button type="button" class="cb-btn cb-btn-primary" id="cb-save-btn">💾 บันทึกตั้งค่า</button>
+            <button type="button" class="cb-btn cb-btn-scan" id="cb-scan-all-btn">🔍 สแกนสมุดทุกจอ</button>
+            <button type="button" class="cb-btn cb-btn-on" id="cb-enable-all-btn">✅ เปิดทุกจอ</button>
+            <button type="button" class="cb-btn cb-btn-off" id="cb-disable-all-btn">⛔ ปิดทุกจอ</button>
+          </div>
+        </section>
+
+        <div class="cb-filter-bar">
+          <input type="text" class="cd-search-inp cb-search-inp" id="cb-search-inp" placeholder="🔍 ค้นหาจอ / ตัวละคร..." autocomplete="off">
+          <span class="cb-client-count" id="cb-client-count">0 จอ</span>
+        </div>
+
+        <div class="cb-clients-list" id="cb-clients-list"></div>
+
+        <section class="cb-history-section" id="cb-history-section">
+          <button type="button" class="cb-history-head" id="cb-history-toggle">
+            <span id="cb-history-title">📜 ประวัติการซื้อ &amp; ยัดล่าสุด (0)</span>
+            <span id="cb-history-arrow">▼</span>
+          </button>
+          <div class="cb-history-list" id="cb-history-list"></div>
+        </section>
+      </div>
     `;
 
     const farmPanel = document.createElement('section');
@@ -786,6 +947,16 @@
 
     document.getElementById('cd-fp-go').addEventListener('click', () => applyFarmMapToSelected(false));
     document.getElementById('cd-fp-clear').addEventListener('click', () => applyFarmMapToSelected(true));
+
+    // Mode switcher tabs
+    document.getElementById('cd-mode-switcher').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-cd-tab]');
+      if (!btn) return;
+      switchActiveTab(btn.getAttribute('data-cd-tab') || 'market');
+    });
+
+    bindCardBookEvents();
+    applyActiveTabUI();
   }
 
   function toggleDrawer(open) {
@@ -796,19 +967,28 @@
       if (typeof window.refreshPartyManagerData === 'function') {
         try { window.refreshPartyManagerData(); } catch (_) {}
       }
-      fetchCardsData().then(() => {
-        if (!scannedOnFirstOpen) {
-          scannedOnFirstOpen = true;
-          const anyOnline = state.clients.some(isClientOnline);
-          const stale = !state.lastFullSweepAt || Date.now() - state.lastFullSweepAt > 10 * 60 * 1000;
-          if (anyOnline && stale && !state.scanning) {
-            triggerFullMarketScan(true);
+      applyActiveTabUI();
+      if (activeTab === 'book') {
+        fetchCardBookData(false);
+        startCardBookPoll();
+        // Keep market data warm for badge without blocking
+        fetchCardsData(true);
+      } else {
+        fetchCardsData().then(() => {
+          if (!scannedOnFirstOpen) {
+            scannedOnFirstOpen = true;
+            const anyOnline = state.clients.some(isClientOnline);
+            const stale = !state.lastFullSweepAt || Date.now() - state.lastFullSweepAt > 10 * 60 * 1000;
+            if (anyOnline && stale && !state.scanning) {
+              triggerFullMarketScan(true);
+            }
           }
-        }
-      });
+        });
+        fetchCardBookData(true);
+      }
       if (!pollTimer) {
         pollTimer = setInterval(() => {
-          if (isOpen) fetchCardsData(true);
+          if (isOpen && activeTab === 'market') fetchCardsData(true);
         }, 6000);
       }
     } else {
@@ -822,6 +1002,7 @@
         clearInterval(pollTimer);
         pollTimer = null;
       }
+      stopCardBookPoll();
     }
   }
 
@@ -967,7 +1148,7 @@
   }
 
   function renderSummaryAndBadge() {
-    const totalCards = state.cards.length || 66;
+    const totalCards = state.cards.length || 183;
     const listedCards = state.cards.filter(c => c.market && Number(c.market.lowestPrice) > 0).length;
     const pricedOrHistoryCards = state.cards.filter(
       c => c.market && (Number(c.market.lowestPrice) > 0 || getCardAveragePrice(c) > 0 || Number(c.market.soldQty7d) > 0)
@@ -1125,7 +1306,7 @@
 
     const lvCountEl = document.getElementById('cd-lv-count');
     if (lvCountEl) {
-      const total = state.cards.length || 66;
+      const total = state.cards.length || 183;
       const isFiltered = filtered.length !== total || slotFilter !== 'all' || Boolean(searchQuery) || effMinLv !== null || effMaxLv !== null;
       lvCountEl.textContent = isFiltered ? `${filtered.length} / ${total} ใบ` : `${total} ใบ`;
       lvCountEl.classList.toggle('is-filtered', isFiltered);
@@ -1325,7 +1506,7 @@
   function renderFarmPanel(force = true) {
     const panel = document.getElementById('cd-farm-panel');
     if (!panel) return;
-    const shouldShow = Boolean(isOpen && farmPanelOpen && selectedCardIds.size > 0);
+    const shouldShow = Boolean(isOpen && activeTab === 'market' && farmPanelOpen && selectedCardIds.size > 0);
     panel.classList.toggle('is-open', shouldShow);
     panel.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
     document.body.classList.toggle('cd-fp-open', shouldShow);
@@ -1738,21 +1919,912 @@
     }
   }
 
+  // =========================================================================
+  // AUTO CARD BOOK TAB (📖 ซื้อการ์ดยัดสมุดอัตโนมัติ)
+  // =========================================================================
+
+  function fmtM(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '1';
+    return String(Number(n.toFixed(2)));
+  }
+
+  function fmtTimeClock(ts) {
+    if (!ts) return '';
+    const d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return '';
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${hh}:${mi}:${ss}`;
+  }
+
+  function fmtStatChip(st) {
+    if (!st) return '';
+    if (typeof st === 'string') return st;
+    const label = String(st.stat || st.name || '').trim();
+    const val = st.value;
+    if (!label) return '';
+    if (val == null || val === '') return label;
+    const num = Number(val);
+    if (Number.isFinite(num)) {
+      const sign = num >= 0 ? '+' : '';
+      return `${label} ${sign}${num}`;
+    }
+    return `${label} ${val}`;
+  }
+
+  function fmtBonusText(bonus) {
+    if (!bonus) return '—';
+    if (typeof bonus === 'string') return bonus || '—';
+    if (Array.isArray(bonus)) {
+      const parts = bonus.map(fmtStatChip).filter(Boolean);
+      return parts.length > 0 ? parts.join(', ') : '—';
+    }
+    return String(bonus);
+  }
+
+  function applyActiveTabUI() {
+    const isBook = activeTab === 'book';
+    const marketPane = document.getElementById('cd-market-pane');
+    const bookPane = document.getElementById('cd-book-pane');
+    const btnMarket = document.getElementById('cd-mode-market');
+    const btnBook = document.getElementById('cd-mode-book');
+    const h2 = document.getElementById('cd-head-h2');
+    const sub = document.getElementById('cd-head-sub');
+    const topFarmBtn = document.getElementById('cd-top-farm-btn');
+    const scanBtn = document.getElementById('cd-scan-btn');
+
+    if (marketPane) marketPane.hidden = isBook;
+    if (bookPane) bookPane.hidden = !isBook;
+    if (btnMarket) {
+      btnMarket.classList.toggle('on', !isBook);
+      btnMarket.setAttribute('aria-selected', isBook ? 'false' : 'true');
+    }
+    if (btnBook) {
+      btnBook.classList.toggle('on', isBook);
+      btnBook.setAttribute('aria-selected', isBook ? 'true' : 'false');
+    }
+    if (topFarmBtn) topFarmBtn.hidden = isBook;
+    if (scanBtn) scanBtn.hidden = isBook;
+
+    if (h2) {
+      h2.textContent = isBook
+        ? '📖 ซื้อการ์ดยัดสมุดอัตโนมัติ'
+        : '🃏 เช็คราคาการ์ด & เปลี่ยนแมพฟาร์ม';
+    }
+    if (sub) {
+      sub.textContent = isBook
+        ? 'ตรวจการ์ดที่ขาดในสมุดแต่ละจอ ซื้อเฉพาะ 0 ดาวไม่เกินเพดานแล้วส่งเข้าสมุดให้เอง'
+        : 'ติ๊กเลือกได้หลายการ์ดเพื่อเฉลี่ยจอฟาร์มอัตโนมัติ · ซิงค์ราคากลางทุกเครื่อง';
+    }
+
+    if (isBook) {
+      document.body.classList.remove('cd-fp-open');
+      const fp = document.getElementById('cd-farm-panel');
+      if (fp) {
+        fp.classList.remove('is-open');
+        fp.setAttribute('aria-hidden', 'true');
+      }
+      renderCardBookAll(true);
+    } else {
+      renderFarmPanel(true);
+    }
+    renderCardBookTabBadge();
+  }
+
+  function switchActiveTab(tab) {
+    const next = tab === 'book' ? 'book' : 'market';
+    if (activeTab === next) return;
+    activeTab = next;
+    try { localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, next); } catch (_) {}
+    applyActiveTabUI();
+    if (isOpen) {
+      if (next === 'book') {
+        fetchCardBookData(false);
+        startCardBookPoll();
+      } else {
+        stopCardBookPoll();
+        fetchCardsData(true);
+      }
+    }
+  }
+
+  function startCardBookPoll() {
+    if (cbPollTimer) return;
+    cbPollTimer = setInterval(() => {
+      if (isOpen && activeTab === 'book') fetchCardBookData(true);
+    }, 6000);
+  }
+
+  function stopCardBookPoll() {
+    if (cbPollTimer) {
+      clearInterval(cbPollTimer);
+      cbPollTimer = null;
+    }
+  }
+
+  function bindCardBookEvents() {
+    const maxPriceInp = document.getElementById('cb-max-price-m');
+    const reserveInp = document.getElementById('cb-reserve-zeny');
+    const cooldownInp = document.getElementById('cb-cooldown-sec');
+    const depositBagCb = document.getElementById('cb-deposit-bag');
+    const includeNightCb = document.getElementById('cb-include-night');
+    const onlineOnlyCb = document.getElementById('cb-online-only');
+    const presetsEl = document.getElementById('cb-price-presets');
+
+    if (maxPriceInp) {
+      maxPriceInp.addEventListener('input', () => {
+        cbSettingsDirty = true;
+        updateCardBookPricePreview();
+    syncCardBookBulkLabels();
+      });
+      maxPriceInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveCardBookSettings(false);
+        }
+      });
+      maxPriceInp.addEventListener('change', () => {
+        saveCardBookSettings(true);
+      });
+    }
+
+    if (reserveInp) {
+      reserveInp.addEventListener('input', () => { cbSettingsDirty = true; });
+      reserveInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveCardBookSettings(false);
+        }
+      });
+      reserveInp.addEventListener('change', () => saveCardBookSettings(true));
+    }
+
+    if (cooldownInp) {
+      cooldownInp.addEventListener('input', () => { cbSettingsDirty = true; });
+      cooldownInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveCardBookSettings(false);
+        }
+      });
+      cooldownInp.addEventListener('change', () => saveCardBookSettings(true));
+    }
+
+    if (depositBagCb) {
+      depositBagCb.addEventListener('change', () => saveCardBookSettings(true));
+    }
+    if (includeNightCb) {
+      includeNightCb.addEventListener('change', () => saveCardBookSettings(true));
+    }
+    if (onlineOnlyCb) {
+      onlineOnlyCb.addEventListener('change', () => {
+        cbOnlineOnly = !!onlineOnlyCb.checked;
+        try { localStorage.setItem(STORAGE_CB_ONLINE_ONLY_KEY, cbOnlineOnly ? '1' : '0'); } catch (_) {}
+        syncCardBookBulkLabels();
+        renderCardBookClients(true);
+      });
+    }
+
+    if (presetsEl) {
+      presetsEl.addEventListener('click', e => {
+        const chip = e.target.closest('button[data-cb-preset]');
+        if (!chip) return;
+        const val = Number(chip.getAttribute('data-cb-preset'));
+        if (!Number.isFinite(val) || val <= 0) return;
+        if (maxPriceInp) maxPriceInp.value = String(val);
+        cbSettingsDirty = true;
+        updateCardBookPricePreview();
+    syncCardBookBulkLabels();
+        saveCardBookSettings(true);
+      });
+    }
+
+    const saveBtn = document.getElementById('cb-save-btn');
+    if (saveBtn) saveBtn.addEventListener('click', () => saveCardBookSettings(false));
+
+    const scanAllBtn = document.getElementById('cb-scan-all-btn');
+    if (scanAllBtn) scanAllBtn.addEventListener('click', () => triggerCardBookScan(null));
+
+    const enableAllBtn = document.getElementById('cb-enable-all-btn');
+    if (enableAllBtn) enableAllBtn.addEventListener('click', () => toggleCardBookProfile('*', true));
+
+    const disableAllBtn = document.getElementById('cb-disable-all-btn');
+    if (disableAllBtn) disableAllBtn.addEventListener('click', () => toggleCardBookProfile('*', false));
+
+    const searchInp = document.getElementById('cb-search-inp');
+    if (searchInp) {
+      searchInp.addEventListener('input', e => {
+        cbSearchQuery = String(e.target.value || '').trim().toLowerCase();
+        renderCardBookClients(true);
+      });
+    }
+
+    const clientsEl = document.getElementById('cb-clients-list');
+    if (clientsEl) {
+      clientsEl.addEventListener('change', e => {
+        const toggleInp = e.target.closest('input[data-cb-toggle]');
+        if (toggleInp) {
+          const pid = String(toggleInp.getAttribute('data-cb-toggle') || '');
+          if (pid) toggleCardBookProfile(pid, !!toggleInp.checked);
+          return;
+        }
+        const ovInp = e.target.closest('input[data-cb-override]');
+        if (ovInp) {
+          const pid = String(ovInp.getAttribute('data-cb-override') || '');
+          const raw = String(ovInp.value || '').trim();
+          let val = null;
+          if (raw !== '') {
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed) || parsed <= 0) {
+              toast('เพดานราคาเฉพาะจอต้องเป็นตัวเลขมากกว่า 0', 'warning');
+              return;
+            }
+            val = Math.min(500, Math.max(0.01, parsed));
+          }
+          updateCardBookProfileOverride(pid, val);
+        }
+      });
+
+      clientsEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          const ovInp = e.target.closest('input[data-cb-override]');
+          if (ovInp) {
+            e.preventDefault();
+            ovInp.blur();
+          }
+        }
+      });
+
+      clientsEl.addEventListener('click', e => {
+        const clearOvBtn = e.target.closest('button[data-cb-clear-ov]');
+        if (clearOvBtn) {
+          const pid = String(clearOvBtn.getAttribute('data-cb-clear-ov') || '');
+          if (pid) updateCardBookProfileOverride(pid, null);
+          return;
+        }
+        const scanBtn = e.target.closest('button[data-cb-scan]');
+        if (scanBtn) {
+          const pid = String(scanBtn.getAttribute('data-cb-scan') || '');
+          if (pid) triggerCardBookScan(pid);
+          return;
+        }
+        const runBtn = e.target.closest('button[data-cb-run]');
+        if (runBtn) {
+          const pid = String(runBtn.getAttribute('data-cb-run') || '');
+          if (pid) triggerCardBookRunOnce(pid);
+          return;
+        }
+        const expBtn = e.target.closest('button[data-cb-expand]');
+        if (expBtn) {
+          const pid = String(expBtn.getAttribute('data-cb-expand') || '');
+          if (!pid) return;
+          if (cbExpandedIds.has(pid)) cbExpandedIds.delete(pid);
+          else cbExpandedIds.add(pid);
+          renderCardBookClients(true);
+        }
+      });
+    }
+
+    const histToggle = document.getElementById('cb-history-toggle');
+    if (histToggle) {
+      histToggle.addEventListener('click', () => {
+        cbHistoryCollapsed = !cbHistoryCollapsed;
+        renderCardBookHistory();
+      });
+    }
+  }
+
+  function applyCardBookResponse(j) {
+    if (!j || typeof j !== 'object') return;
+    const payload = j.state && typeof j.state === 'object' ? j.state : j;
+    cbState.loaded = true;
+    if (payload.settings && typeof payload.settings === 'object') {
+      cbState.settings = Object.assign({}, cbState.settings, payload.settings);
+    } else if (j.settings && typeof j.settings === 'object') {
+      cbState.settings = Object.assign({}, cbState.settings, j.settings);
+    }
+    if (payload.summary && typeof payload.summary === 'object') {
+      cbState.summary = Object.assign({}, cbState.summary, payload.summary);
+    }
+    if (Array.isArray(payload.profiles)) {
+      cbState.profiles = payload.profiles;
+    }
+    if (Array.isArray(payload.history)) {
+      cbState.history = payload.history;
+    }
+  }
+
+  async function fetchCardBookData(isBackground = false) {
+    try {
+      const res = await fetch(BOOK_API);
+      const j = await res.json();
+      if (!j || !j.success) return;
+      applyCardBookResponse(j);
+      renderCardBookTabBadge();
+      if (activeTab === 'book') {
+        renderCardBookAll(!isBackground);
+      }
+    } catch (err) {
+      if (!isBackground) console.warn('[CardBook] fetch error:', err);
+    }
+  }
+
+  function syncCardBookBulkLabels() {
+    const enBtn = document.getElementById('cb-enable-all-btn');
+    const disBtn = document.getElementById('cb-disable-all-btn');
+    if (enBtn) enBtn.textContent = cbOnlineOnly ? '✅ เปิดจอออนไลน์' : '✅ เปิดทุกจอ';
+    if (disBtn) disBtn.textContent = cbOnlineOnly ? '⛔ ปิดจอออนไลน์' : '⛔ ปิดทุกจอ';
+  }
+
+  function updateCardBookPricePreview() {
+    const inp = document.getElementById('cb-max-price-m');
+    const preview = document.getElementById('cb-max-price-preview');
+    const val = Number(inp ? inp.value : cbState.settings.maxPriceMillion);
+    if (preview) {
+      if (Number.isFinite(val) && val > 0) {
+        preview.textContent = `= ${Math.round(val * 1000000).toLocaleString('th-TH')} z`;
+      } else {
+        preview.textContent = '= — z';
+      }
+    }
+    document.querySelectorAll('#cb-price-presets .cb-preset-chip').forEach(btn => {
+      const pv = Number(btn.getAttribute('data-cb-preset'));
+      btn.classList.toggle('on', Number.isFinite(val) && Math.abs(val - pv) < 0.0001);
+    });
+  }
+
+  function syncCardBookSettingsInputs(force = false) {
+    const card = document.getElementById('cb-settings-card');
+    if (!card) return;
+    if (!force && (cbSettingsDirty || (window.PmUiGuard && window.PmUiGuard.isInteracting(card)))) {
+      return;
+    }
+    const s = cbState.settings || {};
+    const maxPriceInp = document.getElementById('cb-max-price-m');
+    const reserveInp = document.getElementById('cb-reserve-zeny');
+    const cooldownInp = document.getElementById('cb-cooldown-sec');
+    const depositBagCb = document.getElementById('cb-deposit-bag');
+    const includeNightCb = document.getElementById('cb-include-night');
+    const onlineOnlyCb = document.getElementById('cb-online-only');
+
+    if (maxPriceInp && document.activeElement !== maxPriceInp) {
+      maxPriceInp.value = fmtM(s.maxPriceMillion != null ? s.maxPriceMillion : 1);
+    }
+    if (reserveInp && document.activeElement !== reserveInp) {
+      reserveInp.value = String(Math.max(0, Math.round(Number(s.reserveZeny != null ? s.reserveZeny : 200000))));
+    }
+    if (cooldownInp && document.activeElement !== cooldownInp) {
+      cooldownInp.value = String(Math.max(5, Math.round(Number(s.buyCooldownSec != null ? s.buyCooldownSec : 20))));
+    }
+    if (depositBagCb) depositBagCb.checked = s.depositExistingInBag !== false;
+    if (includeNightCb) includeNightCb.checked = s.includeNightAlbum !== false;
+    if (onlineOnlyCb) onlineOnlyCb.checked = cbOnlineOnly;
+
+    updateCardBookPricePreview();
+    syncCardBookBulkLabels();
+
+    const saveStatusEl = document.getElementById('cb-save-status');
+    if (saveStatusEl) {
+      saveStatusEl.textContent = cbSettingsDirty ? 'ยังไม่บันทึก' : cbLastSaveText;
+      saveStatusEl.classList.toggle('is-dirty', cbSettingsDirty);
+    }
+  }
+
+  async function saveCardBookSettings(silent) {
+    if (cbSavingSettings) return;
+    const maxPriceInp = document.getElementById('cb-max-price-m');
+    const reserveInp = document.getElementById('cb-reserve-zeny');
+    const cooldownInp = document.getElementById('cb-cooldown-sec');
+    const depositBagCb = document.getElementById('cb-deposit-bag');
+    const includeNightCb = document.getElementById('cb-include-night');
+
+    const rawM = Number(maxPriceInp ? maxPriceInp.value : 1);
+    const maxPriceMillion = Number.isFinite(rawM) && rawM > 0 ? Math.min(500, Math.max(0.01, rawM)) : 1;
+    const rawReserve = Number(reserveInp ? reserveInp.value : 200000);
+    const reserveZeny = Number.isFinite(rawReserve) && rawReserve >= 0 ? Math.round(rawReserve) : 0;
+    const rawCd = Number(cooldownInp ? cooldownInp.value : 20);
+    const buyCooldownSec = Number.isFinite(rawCd) ? Math.min(3600, Math.max(5, Math.round(rawCd))) : 20;
+
+    const payload = {
+      maxPriceMillion,
+      reserveZeny,
+      buyCooldownSec,
+      depositExistingInBag: depositBagCb ? !!depositBagCb.checked : true,
+      includeNightAlbum: includeNightCb ? !!includeNightCb.checked : true
+    };
+
+    cbSavingSettings = true;
+    const saveBtn = document.getElementById('cb-save-btn');
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = '⏳ กำลังบันทึก...';
+    }
+    try {
+      const res = await fetch(BOOK_API + '/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        cbSettingsDirty = false;
+        cbLastSaveText = `บันทึกแล้ว ${fmtTimeClock(Date.now())}`;
+        applyCardBookResponse(j);
+        renderCardBookAll(true);
+        if (!silent) toast(`บันทึกตั้งค่าสมุดการ์ดแล้ว (เพดาน ${fmtM(maxPriceMillion)}M z)`, 'success');
+      } else {
+        toast((j && j.error) || 'บันทึกตั้งค่าไม่สำเร็จ', 'error');
+      }
+    } catch (e) {
+      toast('บันทึกตั้งค่าไม่สำเร็จ: ' + e.message, 'error');
+    } finally {
+      cbSavingSettings = false;
+      const b2 = document.getElementById('cb-save-btn');
+      if (b2) {
+        b2.disabled = false;
+        b2.textContent = '💾 บันทึกตั้งค่า';
+      }
+    }
+  }
+
+  async function toggleCardBookProfile(profileId, enabled) {
+    try {
+      const body = { profileId, enabled: !!enabled };
+      if (profileId === '*') body.onlyOnline = cbOnlineOnly;
+      const res = await fetch(BOOK_API + '/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        applyCardBookResponse(j);
+        renderCardBookAll(true);
+        if (profileId === '*') {
+          toast(`${enabled ? 'เปิด' : 'ปิด'}ซื้อการ์ดยัดสมุด${cbOnlineOnly ? 'ทุกจอออนไลน์' : 'ทุกจอ'}แล้ว`, 'success');
+        }
+      } else {
+        toast((j && j.error) || 'เปลี่ยนสถานะไม่สำเร็จ', 'error');
+        renderCardBookClients(true);
+      }
+    } catch (e) {
+      toast('เปลี่ยนสถานะไม่สำเร็จ: ' + e.message, 'error');
+    }
+  }
+
+  async function updateCardBookProfileOverride(profileId, maxPriceMillion) {
+    try {
+      const res = await fetch(BOOK_API + '/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId, maxPriceMillion })
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        applyCardBookResponse(j);
+        renderCardBookAll(true);
+        toast(
+          maxPriceMillion != null
+            ? `ตั้งเพดานเฉพาะจอนี้เป็น ${fmtM(maxPriceMillion)}M z แล้ว`
+            : 'ล้างเพดานเฉพาะจอนี้แล้ว (ใช้ค่ารวม)',
+          'success'
+        );
+      } else {
+        toast((j && j.error) || 'ตั้งเพดานเฉพาะจอไม่สำเร็จ', 'error');
+      }
+    } catch (e) {
+      toast('เกิดข้อผิดพลาด: ' + e.message, 'error');
+    }
+  }
+
+  async function triggerCardBookScan(profileId) {
+    if (profileId) {
+      if (cbScanningIds.has(profileId)) return;
+      cbScanningIds.add(profileId);
+    } else {
+      if (cbScanningAll) return;
+      cbScanningAll = true;
+    }
+    const scanAllBtn = document.getElementById('cb-scan-all-btn');
+    if (!profileId && scanAllBtn) {
+      scanAllBtn.disabled = true;
+      scanAllBtn.textContent = '⏳ กำลังสแกน...';
+    }
+    renderCardBookClients(true);
+    try {
+      const res = await fetch(BOOK_API + '/scan-now', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profileId ? { profileId } : {})
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        applyCardBookResponse(j);
+        toast(
+          profileId
+            ? 'สแกนสมุดการ์ดของจอนี้เรียบร้อยแล้ว'
+            : `สแกนสมุดการ์ดเสร็จแล้ว ${Number(j.scannedCount || 0)} จอ`,
+          'success'
+        );
+      } else {
+        toast((j && j.error) || 'สแกนสมุดการ์ดไม่สำเร็จ', 'warning');
+      }
+    } catch (e) {
+      toast('สแกนสมุดการ์ดไม่สำเร็จ: ' + e.message, 'error');
+    } finally {
+      if (profileId) cbScanningIds.delete(profileId);
+      else cbScanningAll = false;
+      const b2 = document.getElementById('cb-scan-all-btn');
+      if (b2) {
+        b2.disabled = false;
+        b2.textContent = '🔍 สแกนสมุดทุกจอ';
+      }
+      renderCardBookAll(true);
+    }
+  }
+
+  const CB_ACTION_LABELS = {
+    bought_and_deposited: 'ซื้อและยัดการ์ดเข้าสมุดเรียบร้อยแล้ว',
+    deposited_from_bag: 'ยัดการ์ด 0 ดาวจากกระเป๋าเข้าสมุดแล้ว',
+    bought_pending_deposit: 'ซื้อการ์ดสำเร็จแล้ว (รอยัดเข้าสมุดรอบถัดไป)',
+    insufficient_zeny: 'เงินไม่พอซื้อการ์ด (หลังหักเงินสำรองติดตัว)',
+    no_matching_listing: 'ยังไม่พบการ์ด 0 ดาวที่ราคาไม่เกินเพดานในตลาด',
+    no_candidates: 'ไม่พบการ์ดที่ยังขาดซึ่งพร้อมซื้อในรอบนี้'
+  };
+
+  async function triggerCardBookRunOnce(profileId) {
+    if (!profileId || cbRunningIds.has(profileId)) return;
+    cbRunningIds.add(profileId);
+    renderCardBookClients(true);
+    try {
+      const res = await fetch(BOOK_API + '/run-once', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId })
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        applyCardBookResponse(j);
+        const r = j.result || {};
+        const msg =
+          r.message ||
+          (r.action && CB_ACTION_LABELS[r.action]) ||
+          'สั่งซื้อ+ยัดการ์ด 1 รอบเรียบร้อยแล้ว';
+        toast(msg, r.error ? 'warning' : 'success');
+      } else {
+        if (j && j.state) applyCardBookResponse(j);
+        toast((j && (j.error || (j.result && j.result.error))) || 'สั่งซื้อ+ยัดการ์ดไม่สำเร็จ', 'warning');
+      }
+    } catch (e) {
+      toast('เกิดข้อผิดพลาด: ' + e.message, 'error');
+    } finally {
+      cbRunningIds.delete(profileId);
+      renderCardBookAll(true);
+    }
+  }
+
+  function renderCardBookTabBadge() {
+    const badge = document.getElementById('cd-mode-book-badge');
+    if (!badge) return;
+    const sum = cbState.summary || {};
+    const enabledCount = Number(sum.enabledCount) || 0;
+    const profiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
+    const readyCount = profiles.reduce((acc, p) => {
+      if (!p || !p.enabled || !p.online) return acc;
+      return acc + Number(p.missingUnderLimitCount || 0) + Number(p.missingInBagCount || 0);
+    }, 0);
+
+    if (enabledCount > 0) {
+      badge.className = readyCount > 0 ? 'cd-mode-badge has-ready' : 'cd-mode-badge on';
+      badge.textContent = readyCount > 0 ? `${enabledCount} · ${readyCount}` : `${enabledCount}`;
+      badge.title = readyCount > 0
+        ? `เปิดใช้งาน ${enabledCount} จอ · พบการ์ดพร้อมซื้อ/ยัด ${readyCount} ใบ`
+        : `เปิดใช้งาน ${enabledCount} จอ`;
+    } else {
+      badge.className = 'cd-mode-badge';
+      badge.textContent = '';
+      badge.title = '';
+    }
+  }
+
+  function renderCardBookSummary() {
+    const sum = cbState.summary || {};
+    const profiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
+    const totalProfiles = profiles.length;
+    const enabledCount = Number(sum.enabledCount) || 0;
+    const onlineCount = Number(sum.onlineCount) || 0;
+    const totalBought = Number(sum.totalBought) || 0;
+    const totalDeposited = Number(sum.totalDeposited) || 0;
+    const totalSpent = Number(sum.totalSpent) || 0;
+    const totalCatalog = Number(sum.totalCatalogCards) || 0;
+
+    const elEn = document.getElementById('cb-sum-enabled');
+    const elOn = document.getElementById('cb-sum-online');
+    const elBo = document.getElementById('cb-sum-bought');
+    const elDe = document.getElementById('cb-sum-deposited');
+    const elSp = document.getElementById('cb-sum-spent');
+    const elCa = document.getElementById('cb-sum-catalog');
+
+    if (elEn) elEn.textContent = `${enabledCount} / ${totalProfiles} จอ`;
+    if (elOn) elOn.textContent = `ออนไลน์ ${onlineCount} จอ`;
+    if (elBo) elBo.textContent = `${totalBought.toLocaleString('th-TH')} ใบ`;
+    if (elDe) elDe.textContent = `${totalDeposited.toLocaleString('th-TH')} ใบ`;
+    if (elSp) elSp.textContent = `${Math.round(totalSpent).toLocaleString('th-TH')} z`;
+    if (elCa) elCa.textContent = totalCatalog > 0 ? `สมุดทั้งหมด ${totalCatalog} ใบ` : 'สมุดทั้งหมด — ใบ';
+  }
+
+  function renderCardBookClients(force = true) {
+    const listEl = document.getElementById('cb-clients-list');
+    if (!listEl) return;
+    if (!force && window.PmUiGuard && window.PmUiGuard.deferIfInteracting('cb-clients-list', listEl, () => renderCardBookClients(false))) {
+      return;
+    }
+
+    const allProfiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
+    const globalMaxM = Number(cbState.settings.maxPriceMillion || 1);
+    const globalMaxZeny = Number(cbState.settings.maxPriceZeny || Math.round(globalMaxM * 1000000));
+
+    let filtered = allProfiles.slice();
+    if (cbOnlineOnly) {
+      filtered = filtered.filter(p => p && p.online);
+    }
+    if (cbSearchQuery) {
+      filtered = filtered.filter(p => {
+        const hay = [p.charName, p.name, p.account, p.profileId].join(' ').toLowerCase();
+        return hay.includes(cbSearchQuery);
+      });
+    }
+
+    // Sort: online & enabled first, then online, then offline
+    filtered.sort((a, b) => {
+      const sa = (a.online ? 2 : 0) + (a.enabled ? 1 : 0);
+      const sb = (b.online ? 2 : 0) + (b.enabled ? 1 : 0);
+      if (sb !== sa) return sb - sa;
+      return String(a.charName || a.name || '').localeCompare(String(b.charName || b.name || ''));
+    });
+
+    const countEl = document.getElementById('cb-client-count');
+    if (countEl) {
+      countEl.textContent = cbOnlineOnly
+        ? `แสดง ${filtered.length} จอออนไลน์ (ทั้งหมด ${allProfiles.length})`
+        : `${filtered.length} / ${allProfiles.length} จอ`;
+    }
+
+    if (filtered.length === 0) {
+      const emptyMsg = !cbState.loaded
+        ? 'กำลังโหลดข้อมูลสมุดการ์ด...'
+        : cbOnlineOnly
+        ? 'ไม่พบจอที่ออนไลน์อยู่ — ปิดตัวกรอง "แสดงเฉพาะจอออนไลน์" เพื่อดูทุกจอ'
+        : 'ไม่พบจอที่ตรงกับเงื่อนไขการค้นหา';
+      const emptyHtml = `<div class="cb-empty">${esc(emptyMsg)}</div>`;
+      if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(listEl, emptyHtml);
+      else listEl.innerHTML = emptyHtml;
+      return;
+    }
+
+    const html = filtered.map(p => {
+      const pid = String(p.profileId || '');
+      const online = !!p.online;
+      const inGame = !!p.inGame;
+      const enabled = !!p.enabled;
+      const isBusy = !!p.busy || cbScanningIds.has(pid) || cbRunningIds.has(pid);
+      const canAct = online && inGame && !isBusy;
+      const charName = p.charName || p.name || pid;
+      const subName = p.charName && p.name && p.charName !== p.name ? ` (${p.name})` : '';
+      const zeny = Number(p.zeny) || 0;
+      const reg = Number(p.registeredCount) || 0;
+      const total = Number(p.totalCards) || 0;
+      const missing = Math.max(0, Number(p.missingCount != null ? p.missingCount : total - reg));
+      const pct = total > 0 ? Math.min(100, Math.round((reg / total) * 100)) : 0;
+      const underLimit = Number(p.missingUnderLimitCount) || 0;
+      const inBag = Number(p.missingInBagCount) || 0;
+      const effMaxZeny = Number(p.effectiveMaxPriceZeny) || (p.maxPriceMillion != null ? Math.round(Number(p.maxPriceMillion) * 1000000) : globalMaxZeny);
+      const hasOverride = p.maxPriceMillion != null && Number(p.maxPriceMillion) > 0;
+      const earned = Array.isArray(p.earnedStats) ? p.earnedStats : [];
+      const topStats = earned.slice(0, 6);
+      const extraStats = earned.slice(6);
+      const missingPreview = Array.isArray(p.missingPreview) ? p.missingPreview : [];
+      const isExpanded = cbExpandedIds.has(pid);
+      const boughtCount = Number(p.boughtCount) || 0;
+      const depositedCount = Number(p.depositedCount) || 0;
+      const totalSpent = Number(p.totalSpent) || 0;
+      const scanLabel = cbScanningIds.has(pid) ? '⏳ สแกน...' : '🔍 สแกน';
+      const runLabel = cbRunningIds.has(pid) ? '⏳ กำลังทำ...' : '⚡ ซื้อ+ยัด 1 รอบ';
+
+      const statusBadge = !online
+        ? '<span class="cb-status-pill off">ออฟไลน์</span>'
+        : !inGame
+        ? '<span class="cb-status-pill loading">กำลังเข้าเกม</span>'
+        : isBusy
+        ? '<span class="cb-status-pill busy">⏳ กำลังทำงาน</span>'
+        : '<span class="cb-status-pill on">ออนไลน์</span>';
+
+      const statsHtml = earned.length > 0
+        ? topStats.map(s => `<span class="cb-stat-chip">${esc(fmtStatChip(s))}</span>`).join('') +
+          (extraStats.length > 0
+            ? `<span class="cb-stat-chip more" title="${esc(extraStats.map(fmtStatChip).join(' · '))}">+${extraStats.length}</span>`
+            : '')
+        : `<span class="cb-stat-empty">${p.lastScanAt ? 'ยังไม่มีสเตตัสสะสมจากสมุด' : 'กด "สแกน" เพื่ออ่านสเตตัสสมุดการ์ด'}</span>`;
+
+      let missingHtml = '';
+      if (isExpanded) {
+        if (missingPreview.length === 0) {
+          missingHtml = `<div class="cb-missing-box"><div class="cb-missing-empty">${missing > 0 ? 'กด "สแกน" เพื่อโหลดรายการการ์ดที่ยังขาด' : 'ครบสมุดแล้วหรือยังไม่ได้สแกน'}</div></div>`;
+        } else {
+          const rows = missingPreview.map(c => {
+            const lp = Number(c.lowestPrice) || 0;
+            const cardInBag = !!c.inBag;
+            const cardUnder = lp > 0 && (c.underLimit === true || lp <= effMaxZeny);
+            let priceBadge = '<span class="cb-m-price none">ไม่มีราคาตลาด</span>';
+            if (cardInBag) {
+              priceBadge = '<span class="cb-m-price bag">📦 มีในกระเป๋า</span>';
+            } else if (cardUnder) {
+              priceBadge = `<span class="cb-m-price ok">🟢 ${fmt(lp)} z</span>`;
+            } else if (lp > 0) {
+              priceBadge = `<span class="cb-m-price high">${fmt(lp)} z</span>`;
+            }
+            const nightBadge = c.album === 'night' ? '<span class="cb-night-badge">Night</span>' : '';
+            return `
+              <div class="cb-missing-row${cardInBag ? ' is-bag' : cardUnder ? ' is-ok' : ''}">
+                <div class="cb-m-name">
+                  <span>${esc(c.name || ('#' + c.itemId))}</span>
+                  ${nightBadge}
+                </div>
+                <div class="cb-m-bonus" title="${esc(fmtBonusText(c.bonus))}">${esc(fmtBonusText(c.bonus))}</div>
+                <div class="cb-m-price-col">${priceBadge}</div>
+              </div>
+            `;
+          }).join('');
+          missingHtml = `<div class="cb-missing-box">${rows}</div>`;
+        }
+      }
+
+      const actionLine = p.lastError
+        ? `<div class="cb-last-line err">⚠️ ${esc(p.lastError)}</div>`
+        : p.lastAction
+        ? `<div class="cb-last-line ok">💬 ${esc(p.lastAction)}${p.lastActionAt ? ` <small>(${esc(relTime(p.lastActionAt))})</small>` : ''}</div>`
+        : '';
+
+      return `
+        <article class="cb-client-card${enabled ? ' is-enabled' : ''}${online ? ' is-online' : ' is-offline'}" data-cb-pid="${esc(pid)}">
+          <div class="cb-cc-top">
+            <span class="cb-dot${online ? ' on' : ''}"></span>
+            <div class="cb-cc-title">
+              <div class="cb-cc-name-row">
+                <b class="cb-cc-name">${esc(charName)}<span class="cb-cc-sub">${esc(subName)}</span></b>
+                ${statusBadge}
+              </div>
+              <div class="cb-cc-meta">
+                <span>💰 <b>${Math.round(zeny).toLocaleString('th-TH')}</b> z</span>
+                ${hasOverride ? `<span class="cb-ov-badge">เพดานจอนี้ ${esc(fmtM(p.maxPriceMillion))}M</span>` : `<span class="cb-global-badge">ใช้เพดานรวม ${esc(fmtM(globalMaxM))}M</span>`}
+              </div>
+            </div>
+            <label class="cb-switch" title="${enabled ? 'ปิดระบบซื้อการ์ดยัดสมุดสำหรับจอนี้' : 'เปิดระบบซื้อการ์ดยัดสมุดสำหรับจอนี้'}">
+              <input type="checkbox" data-cb-toggle="${esc(pid)}"${enabled ? ' checked' : ''}>
+              <span class="cb-switch-track"><span class="cb-switch-thumb"></span></span>
+            </label>
+          </div>
+
+          <div class="cb-progress-wrap">
+            <div class="cb-progress-head">
+              <span>สมุดการ์ด <b>${reg} / ${total}</b> ใบ (${pct}%)</span>
+              <span class="cb-prog-chips">
+                <span class="cb-pchip miss">ขาด ${missing}</span>
+                ${underLimit > 0 ? `<span class="cb-pchip ready">พร้อมซื้อ ${underLimit}</span>` : ''}
+                ${inBag > 0 ? `<span class="cb-pchip bag">ในกระเป๋า ${inBag}</span>` : ''}
+              </span>
+            </div>
+            <div class="cb-progress-bar">
+              <div class="cb-progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+
+          <div class="cb-stats-row">${statsHtml}</div>
+
+          <div class="cb-cc-controls">
+            <label class="cb-ov-wrap" title="ตั้งเพดานราคาสูงสุดเฉพาะจอนี้ (เว้นว่างเพื่อใช้ค่ารวม)">
+              <span>เพดาน</span>
+              <input type="number" class="cb-ov-inp${hasOverride ? ' is-set' : ''}" data-cb-override="${esc(pid)}" step="0.1" min="0.01" max="500" placeholder="${esc(fmtM(globalMaxM))}" value="${hasOverride ? esc(fmtM(p.maxPriceMillion)) : ''}">
+              <span>M</span>
+            </label>
+            ${hasOverride ? `<button type="button" class="cb-ov-clear" data-cb-clear-ov="${esc(pid)}" title="ล้างเพดานเฉพาะจอ กลับไปใช้ค่ารวม">✕</button>` : ''}
+            <button type="button" class="cb-btn-sm scan" data-cb-scan="${esc(pid)}"${!canAct ? ' disabled' : ''}>${scanLabel}</button>
+            <button type="button" class="cb-btn-sm run" data-cb-run="${esc(pid)}"${!canAct ? ' disabled' : ''}>${runLabel}</button>
+            <button type="button" class="cb-btn-sm expand${isExpanded ? ' on' : ''}" data-cb-expand="${esc(pid)}">📋 การ์ดที่ขาด (${missing})</button>
+          </div>
+
+          ${missingHtml}
+
+          <div class="cb-cc-foot">
+            <span>ซื้อแล้ว <b>${boughtCount}</b> · ยัดแล้ว <b>${depositedCount}</b> · ใช้ไป <b>${Math.round(totalSpent).toLocaleString('th-TH')}</b> z</span>
+            <span>${p.lastScanAt ? `สแกน ${esc(relTime(p.lastScanAt))}` : 'ยังไม่เคยสแกน'}</span>
+          </div>
+          ${actionLine}
+        </article>
+      `;
+    }).join('');
+
+    if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(listEl, html);
+    else listEl.innerHTML = html;
+  }
+
+  function renderCardBookHistory() {
+    const titleEl = document.getElementById('cb-history-title');
+    const arrowEl = document.getElementById('cb-history-arrow');
+    const listEl = document.getElementById('cb-history-list');
+    const history = Array.isArray(cbState.history) ? cbState.history : [];
+
+    if (titleEl) titleEl.textContent = `📜 ประวัติการซื้อ & ยัดล่าสุด (${history.length})`;
+    if (arrowEl) arrowEl.textContent = cbHistoryCollapsed ? '▶' : '▼';
+    if (!listEl) return;
+    listEl.hidden = cbHistoryCollapsed;
+    if (cbHistoryCollapsed) return;
+
+    if (history.length === 0) {
+      const emptyHtml = '<div class="cb-history-empty">ยังไม่มีประวัติการซื้อหรือยัดการ์ด</div>';
+      if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(listEl, emptyHtml);
+      else listEl.innerHTML = emptyHtml;
+      return;
+    }
+
+    const html = history.slice(0, 30).map(h => {
+      const type = String(h.type || '').toLowerCase();
+      const isPending = type === 'buy_pending' || type.includes('pending');
+      const isBuy = !isPending && (type.includes('buy') || type.includes('bought'));
+      const isDep = !isPending && (type.includes('deposit') || type.includes('register'));
+      const badgeCls = isPending ? 'pending' : isBuy ? 'buy' : isDep ? 'dep' : 'info';
+      const badgeTxt = isPending ? 'ซื้อรอยัด' : isBuy ? 'ซื้อ+ยัด' : isDep ? 'ยัดจากกระเป๋า' : (h.type || 'รายการ');
+      const price = Number(h.price) || 0;
+      return `
+        <div class="cb-hist-item">
+          <span class="cb-hist-time">${esc(fmtTimeClock(h.ts))}</span>
+          <span class="cb-hist-badge ${badgeCls}">${esc(badgeTxt)}</span>
+          <span class="cb-hist-main">
+            <b>${esc(h.charName || h.profileId || '—')}</b>
+            · ${esc(h.cardName || ('#' + (h.cardId || '')))}
+            ${h.bonusText ? `<small class="cb-hist-bonus">(${esc(h.bonusText)})</small>` : ''}
+            ${h.message && !h.cardName ? `<small>${esc(h.message)}</small>` : ''}
+          </span>
+          <span class="cb-hist-price">${price > 0 ? `${fmt(price)} z` : '—'}</span>
+        </div>
+      `;
+    }).join('');
+
+    if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(listEl, html);
+    else listEl.innerHTML = html;
+  }
+
+  function renderCardBookAll(force = true) {
+    renderCardBookTabBadge();
+    renderCardBookSummary();
+    syncCardBookSettingsInputs(force);
+    renderCardBookClients(force);
+    renderCardBookHistory();
+  }
+
   function init() {
     buildDOM();
     window.openCardMarketDrawer = () => toggleDrawer(true);
+    window.openCardBookDrawer = () => {
+      activeTab = 'book';
+      try { localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, 'book'); } catch (_) {}
+      toggleDrawer(true);
+    };
     const prevPartyHook = window.onPartyDataUpdated;
     window.onPartyDataUpdated = function (pData) {
       if (typeof prevPartyHook === 'function') {
         try { prevPartyHook(pData); } catch (_) {}
       }
-      if (isOpen && farmPanelOpen) {
+      if (isOpen && activeTab === 'market' && farmPanelOpen) {
         renderFarmPanel();
       }
     };
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('openCards') === '1') {
+        activeTab = 'market';
         const rawPick = String(params.get('selectCard') || '').trim();
         const picks = rawPick
           .split(',')
@@ -1775,9 +2847,15 @@
         }, 250);
       }
     } catch (_) {}
-    setTimeout(() => fetchCardsData(true), 1800);
+    setTimeout(() => {
+      fetchCardsData(true);
+      fetchCardBookData(true);
+    }, 1800);
     setInterval(() => {
-      if (!isOpen) fetchCardsData(true);
+      if (!isOpen) {
+        fetchCardsData(true);
+        fetchCardBookData(true);
+      }
     }, 30000);
   }
 

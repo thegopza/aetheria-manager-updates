@@ -2359,6 +2359,132 @@ async function fetchGameItems() {
   }
 }
 
+// ---------- live world atlas data (GET /api/world-atlas) ----------
+const WORLD_ATLAS_CACHE = path.join(__dirname, "data", "world_atlas_cache.json");
+const WORLD_NAMES = {
+  1: "Aetheria",
+  2: "ดินแดนรูน",
+  3: "อาณาจักรฟ้าแตก",
+  4: "แดนปีศาจ"
+};
+const DEFAULT_WORLD_ATLAS_ZONES = [
+  // World 1 — Sandcliff Caves (ถ้ำผาทราย)
+  { mapId: "w1_cave_mine", mapName: "เหมืองหินทรายร้าง", name: "Sandstone Mine", world: 1, type: "dungeon", level: [60, 80], star: false, stars: 0, moons: 0 },
+  { mapId: "w1_cave_amber", mapName: "โพรงอำพัน", name: "Amber Hollow", world: 1, type: "dungeon", level: [100, 120], star: false, stars: 0, moons: 0 },
+  { mapId: "w1_cave_deep", mapName: "ห้องรากลึก", name: "Deep Rootvault", world: 1, type: "dungeon", level: [120, 140], star: false, stars: 0, moons: 0 },
+  // World 2 — Rune Realm (ดินแดนรูน)
+  { mapId: "storm_coast", mapName: "ดินแดนน้ำแข็ง", name: "Storm Coast", world: 2, type: "field", level: [150, 160], star: false, stars: 0, moons: 0 },
+  { mapId: "spirit_lake", mapName: "ทะเลสาบกระจกรูน", name: "Spirit Lake", world: 2, type: "field", level: [150, 160], star: true, stars: 1, moons: 0 },
+  { mapId: "rune_woods", mapName: "ป่ารูนใต้", name: "Southern Rune Woods", world: 2, type: "field", level: [152, 157], star: true, stars: 1, moons: 0 },
+  { mapId: "titan_plains", mapName: "ที่ราบศิลา", name: "Titan Plains", world: 2, type: "field", level: [155, 165], star: false, stars: 0, moons: 0 },
+  { mapId: "cloud_peaks", mapName: "ผาลอยรูนฟ้า", name: "Cloud Peaks", world: 2, type: "field", level: [160, 170], star: true, stars: 1, moons: 0 },
+  { mapId: "jade_hills", mapName: "สุสานรูนโบราณ", name: "Jade Hills", world: 2, type: "field", level: [165, 175], star: false, stars: 0, moons: 0 },
+  { mapId: "rune_dungeon", mapName: "คุกใต้ดินรูน", name: "Rune Dungeon", world: 2, type: "dungeon", level: [170, 190], star: false, stars: 0, moons: 0 },
+  { mapId: "world_tree", mapName: "พฤกษารูนโลก", name: "World Tree", world: 2, type: "field", level: [170, 180], star: true, stars: 1, moons: 0 },
+  { mapId: "twilight_jungle", mapName: "ป่ารูนเรืองแสง", name: "Twilight Jungle", world: 2, type: "field", level: [175, 185], star: true, stars: 1, moons: 0 },
+  { mapId: "dragon_grave", mapName: "หุบสุสานมังกรรูน", name: "Dragon Grave", world: 2, type: "field", level: [180, 190], star: true, stars: 1, moons: 0 },
+  { mapId: "world_root", mapName: "รากรูนโลก", name: "World Root", world: 2, type: "field", level: [190, 200], star: true, stars: 1, moons: 0 },
+  // World 3 — Shattered Sky Realm (อาณาจักรฟ้าแตก) · 2-Star
+  { mapId: "w3_flower_meadow", mapName: "ทุ่งดอกไม้ชายป่า", name: "Wildflower Verge", world: 3, type: "field", level: [200, 206], star: true, stars: 2, moons: 0 },
+  { mapId: "w3_colossus_desert", mapName: "ทะเลทรายเทวรูป", name: "Colossus Desert", world: 3, type: "field", level: [204, 210], star: true, stars: 2, moons: 0 },
+  { mapId: "w3_crystal_fields", mapName: "ทุ่งผลึก", name: "Crystal Fields", world: 3, type: "field", level: [208, 215], star: true, stars: 2, moons: 0 },
+  { mapId: "w3_soulmist_grotto", mapName: "ถ้ำหมอกวิญญาณ", name: "Soulmist Grotto", world: 3, type: "dungeon", level: [208, 215], star: true, stars: 2, moons: 0 },
+  { mapId: "w3_ash_fields", mapName: "ทุ่งลาวาดำ", name: "Blackash Fields", world: 3, type: "field", level: [212, 220], star: true, stars: 2, moons: 0 },
+  // World 3 — Shattered Sky Realm (อาณาจักรฟ้าแตก) · 3-Star
+  { mapId: "w3_primeval_woods", mapName: "ป่าดึกดำบรรพ์", name: "Primeval Woods", world: 3, type: "field", level: [215, 222], star: true, stars: 3, moons: 0 },
+  { mapId: "w3_orc_woods", mapName: "ค่ายออคป่าสน", name: "Orc Pinewoods", world: 3, type: "field", level: [222, 230], star: true, stars: 3, moons: 0 },
+  { mapId: "w3_lava_gorge", mapName: "หุบลาวาลึก", name: "Lava Gorge", world: 3, type: "field", level: [225, 232], star: true, stars: 3, moons: 0 },
+  { mapId: "w3_ancient_tree", mapName: "ต้นไม้บรรพกาล", name: "Elder Tree", world: 3, type: "field", level: [228, 235], star: true, stars: 3, moons: 0 },
+  { mapId: "w3_ice_peaks", mapName: "ยอดผลึกน้ำแข็ง", name: "Frostcrystal Peaks", world: 3, type: "field", level: [230, 238], star: true, stars: 3, moons: 0 },
+  // World 3 — Shattered Sky Realm (อาณาจักรฟ้าแตก) · 2 Purple Moons
+  { mapId: "w3_ghost_cave", mapName: "ถ้ำวิญญาณครวญ", name: "Wailing Hollow", world: 3, type: "dungeon", level: [210, 217], star: true, stars: 2, moons: 2 },
+  { mapId: "w3_ice_caves", mapName: "ถ้ำธารน้ำแข็ง", name: "Glacier Caves", world: 3, type: "field", level: [218, 225], star: true, stars: 2, moons: 2 }
+];
+let worldAtlasMem = null, worldAtlasLoading = null;
+function normalizeWorldAtlasZones(rawZones) {
+  const out = [];
+  const seen = new Set();
+  for (const z of (Array.isArray(rawZones) ? rawZones : [])) {
+    if (!z || typeof z !== "object") continue;
+    // Live zones require a real mapId and must not carry draft: true.
+    // Note: designStatus === "draft" is still used on live maps (e.g. rune_woods, w3_primeval_woods).
+    if (!z.mapId || z.draft === true) continue;
+    const mapId = String(z.mapId).trim();
+    if (!mapId || seen.has(mapId)) continue;
+    seen.add(mapId);
+    const mapName = String(z.mapName || z.name || mapId).trim();
+    const lv = Array.isArray(z.level)
+      ? [Number(z.level[0]) || 0, Number(z.level[1]) || Number(z.level[0]) || 0]
+      : [0, 0];
+    const moons = Math.max(0, Number(z.moons) || 0);
+    const rawStars = Math.max(0, Number(z.stars) || 0);
+    const star = Boolean(z.star) || rawStars > 0 || moons > 0;
+    const stars = rawStars > 0 ? rawStars : (star ? 1 : 0);
+    out.push({
+      mapId,
+      mapName,
+      name: String(z.name || mapName).trim(),
+      world: Math.max(1, Number(z.world) || 1),
+      type: String(z.type || "field").trim(),
+      level: lv,
+      star,
+      stars,
+      moons
+    });
+  }
+  return out;
+}
+async function getWorldAtlas() {
+  const fresh = x => x && Array.isArray(x.zones) && x.zones.length > 0 && Date.now() - (x.retryAt || (x.fetchedAt + 6 * 3600 * 1000)) < 0;
+  if (fresh(worldAtlasMem)) return worldAtlasMem;
+  if (!worldAtlasLoading) worldAtlasLoading = fetchWorldAtlas().finally(() => { worldAtlasLoading = null; });
+  return worldAtlasLoading;
+}
+async function fetchWorldAtlas() {
+  try {
+    const atlas = await getUrlJson(`${GAME_SITE}/world/atlas`);
+    const zones = normalizeWorldAtlasZones(atlas && atlas.zones);
+    if (!zones.length) throw new Error("empty world atlas zones");
+    const entryMaps = Array.isArray(atlas && atlas.entryMaps) ? atlas.entryMaps.map(String).filter(Boolean) : ["storm_coast", "w3_flower_meadow"];
+    worldAtlasMem = {
+      fetchedAt: Date.now(),
+      worlds: Object.assign({}, WORLD_NAMES, (atlas && atlas.worlds && typeof atlas.worlds === "object") ? atlas.worlds : {}),
+      entryMaps,
+      zones
+    };
+    try { fs.mkdirSync(path.dirname(WORLD_ATLAS_CACHE), { recursive: true }); fs.writeFileSync(WORLD_ATLAS_CACHE, JSON.stringify(worldAtlasMem)); } catch (e) {}
+    return worldAtlasMem;
+  } catch (e) {
+    if (!worldAtlasMem) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(WORLD_ATLAS_CACHE, "utf8"));
+        const cz = normalizeWorldAtlasZones(cached && cached.zones);
+        if (cz.length) {
+          worldAtlasMem = {
+            fetchedAt: Number(cached.fetchedAt) || Date.now(),
+            worlds: Object.assign({}, WORLD_NAMES, cached.worlds || {}),
+            entryMaps: Array.isArray(cached.entryMaps) ? cached.entryMaps : ["storm_coast", "w3_flower_meadow"],
+            zones: cz
+          };
+        }
+      } catch (e2) {}
+    }
+    if (worldAtlasMem) {
+      worldAtlasMem.retryAt = Date.now() + 30 * 60 * 1000;
+      return worldAtlasMem;
+    }
+    // Offline clean fallback to built-in live map list
+    return {
+      fetchedAt: 0,
+      fallback: true,
+      worlds: Object.assign({}, WORLD_NAMES),
+      entryMaps: ["storm_coast", "w3_flower_meadow"],
+      zones: DEFAULT_WORLD_ATLAS_ZONES.slice(),
+      retryAt: Date.now() + 5 * 60 * 1000
+    };
+  }
+}
+
 function evalProfilePortOnce(port, code, timeoutMs = 8000) {
   return new Promise((resolve) => {
     if (!port) return resolve({ success: false, error: 'No debug port' });
@@ -12436,6 +12562,31 @@ public class PmFocus {
       sendJSON({ success: true, ...(await getGameItems()) });
     } catch (e) {
       sendJSON({ success: false, error: e.message }, 502);
+    }
+    return;
+  }
+
+  // GET /api/world-atlas — live world/zone list from the game's /world/atlas (6h cache + disk cache + built-in fallback)
+  if (req.method === "GET" && pathname === "/api/world-atlas") {
+    try {
+      const atlas = await getWorldAtlas();
+      sendJSON({
+        success: true,
+        fetchedAt: atlas.fetchedAt || 0,
+        fallback: Boolean(atlas.fallback),
+        worlds: atlas.worlds || WORLD_NAMES,
+        entryMaps: atlas.entryMaps || ["storm_coast", "w3_flower_meadow"],
+        zones: atlas.zones || []
+      });
+    } catch (e) {
+      sendJSON({
+        success: true,
+        fetchedAt: 0,
+        fallback: true,
+        worlds: WORLD_NAMES,
+        entryMaps: ["storm_coast", "w3_flower_meadow"],
+        zones: DEFAULT_WORLD_ATLAS_ZONES.slice()
+      });
     }
     return;
   }

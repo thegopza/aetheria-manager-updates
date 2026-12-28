@@ -8263,56 +8263,7 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
                     <div class="p-card">
                         <div class="p-card-title" style="font-size: 10.5px; font-weight: bold; color: #e2e8f0; margin-bottom: 4px;">🗺️ แมพฟาร์มเป้าหมาย</div>
                         <select id="p-target-map-select" class="p-select">
-                            <optgroup label="🏰 เขตเมือง & พื้นที่ปลอดภัย">
-                                <option value="เมืองหลวงโซลเฮเวน">เมืองหลวงโซลเฮเวน (ปลอดภัย)</option>
-                                <option value="ตลาดคาราวาน">ตลาดคาราวาน (ปลอดภัย)</option>
-                            </optgroup>
-                            <optgroup label="🌱 แมพระดับเริ่มต้น (Lv. 1-12)">
-                                <option value="สวนนักผจญภัยมือใหม่">สวนนักผจญภัยมือใหม่ (Lv. 1-3)</option>
-                                <option value="ทุ่งโคลเวอร์">ทุ่งโคลเวอร์ (Lv. 1-5)</option>
-                                <option value="ทุ่งหญ้าตะวันออก">ทุ่งหญ้าตะวันออก (Lv. 1-5)</option>
-                                <option value="ไร่ซันเกรน">ไร่ซันเกรน (Lv. 1-6)</option>
-                                <option value="ถนนต้นหลิว">ถนนต้นหลิว (Lv. 6-12)</option>
-                            </optgroup>
-                            <optgroup label="⚔️ แมพยอดนิยมระดับกลาง (Lv. 12-35)">
-                                <option value="ทะเลสาบอาซูร์">ทะเลสาบอาซูร์ (Lv. 12-20)</option>
-                                <option value="ป่ามูนลีฟ">ป่ามูนลีฟ (Lv. 14-22)</option>
-                                <option value="เส้นทางก็อบลิน">เส้นทางก็อบลิน (Lv. 16-20)</option>
-                                <option value="เหมืองคริสตัลเก่า">เหมืองคริสตัลเก่า (Lv. 18-28)</option>
-                                <option value="ค่ายออร์ค">ค่ายออร์ค (Lv. 22-32)</option>
-                                <option value="ถ้ำเอมเบอร์">ถ้ำเอมเบอร์ (Lv. 22-32)</option>
-                                <option value="ที่ราบสูงเกล">ที่ราบสูงเกล (Lv. 25-35)</option>
-                            </optgroup>
-                            <optgroup label="🏔️ แมพระดับกลางสูง (Lv. 30-60)">
-                                <option value="แอ่งเวอร์แดนท์">แอ่งเวอร์แดนท์ (Lv. 30-40)</option>
-                                <option value="ช่องเขาฟรอสต์พีค">ช่องเขาฟรอสต์พีค (Lv. 35-45)</option>
-                                <option value="ชายฝั่งปะการัง">ชายฝั่งปะการัง (Lv. 40-50)</option>
-                                <option value="ซากโบราณสถาน">ซากโบราณสถาน (Lv. 45-55)</option>
-                                <option value="สุสานเงา">สุสานเงา (Lv. 50-60)</option>
-                            </optgroup>
-                            <optgroup label="🔥 แมพระดับสูง & แดนอันตราย (Lv. 60-150)">
-                                <option value="หนองพิษ">หนองพิษ (Lv. 60-70)</option>
-                                <option value="โบสถ์อเวจี">โบสถ์อเวจี (Lv. 80-95)</option>
-                                <option value="บึงรากเน่า">บึงรากเน่า (Lv. 90-105)</option>
-                                <option value="เนินทรายแผดเผา">เนินทรายแผดเผา (Lv. 100-115)</option>
-                                <option value="บัลลังก์ราชาลิช">บัลลังก์ราชาลิช (Lv. 105-120)</option>
-                                <option value="พีระมิดจมทราย">พีระมิดจมทราย (Lv. 115-130)</option>
-                                <option value="สุสานฟาโรห์">สุสานฟาโรห์ (Lv. 130-145)</option>
-                                <option value="แกนลาวา">แกนลาวา (Lv. 135-150)</option>
-                            </optgroup>
-                            <optgroup label="❄️ ดินแดนรูน - โลกที่ 2 (Lv. 150-200)">
-                                <option value="ดินแดนน้ำแข็ง">ดินแดนน้ำแข็ง (Lv. 150-160)</option>
-                                <option value="ทะเลสาบกระจกรูน">ทะเลสาบกระจกรูน (Lv. 150-160 ⭐)</option>
-                                <option value="ป่ารูนใต้">ป่ารูนใต้ (Lv. 152-157 ⭐)</option>
-                                <option value="ที่ราบศิลา">ที่ราบศิลา (Lv. 155-165)</option>
-                                <option value="ผาลอยรูนฟ้า">ผาลอยรูนฟ้า (Lv. 160-170 ⭐)</option>
-                                <option value="สุสานรูนโบราณ">สุสานรูนโบราณ (Lv. 165-175)</option>
-                                <option value="คุกใต้ดินรูน">คุกใต้ดินรูน (Lv. 170-190)</option>
-                                <option value="พฤกษารูนโลก">พฤกษารูนโลก (Lv. 170-180 ⭐)</option>
-                                <option value="ป่ารูนเรืองแสง">ป่ารูนเรืองแสง (Lv. 175-185 ⭐)</option>
-                                <option value="หุบสุสานมังกรรูน">หุบสุสานมังกรรูน (Lv. 180-190 ⭐)</option>
-                                <option value="รากรูนโลก">รากรูนโลก (Lv. 190-200 ⭐)</option>
-                            </optgroup>
+                            ${buildTargetMapOptionsHtml()}
                         </select>
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 5px;">
                             <button class="p-btn p-btn-loop" id="p-btn-walk-map">🚀 เดินกลับแมพ</button>
@@ -10815,12 +10766,37 @@ const PLAN_MAP_OPTIONS = [
         "label": "เนินทรายแผดเผา (Lv. 100-115)"
       },
       {
+        "value": "บัลลังก์ราชาลิช",
+        "label": "บัลลังก์ราชาลิช (Lv. 105-120)"
+      },
+      {
         "value": "พีระมิดจมทราย",
         "label": "พีระมิดจมทราย (Lv. 115-130)"
       },
       {
+        "value": "สุสานฟาโรห์",
+        "label": "สุสานฟาโรห์ (Lv. 130-145)"
+      },
+      {
         "value": "แกนลาวา",
         "label": "แกนลาวา (Lv. 135-150)"
+      }
+    ]
+  },
+  {
+    "group": "🕳️ ถ้ำผาทราย - โลกที่ 1 (Lv. 60-140)",
+    "maps": [
+      {
+        "value": "เหมืองหินทรายร้าง",
+        "label": "เหมืองหินทรายร้าง (Lv. 60-80)"
+      },
+      {
+        "value": "โพรงอำพัน",
+        "label": "โพรงอำพัน (Lv. 100-120)"
+      },
+      {
+        "value": "ห้องรากลึก",
+        "label": "ห้องรากลึก (Lv. 120-140)"
       }
     ]
   },
@@ -10872,8 +10848,168 @@ const PLAN_MAP_OPTIONS = [
         "label": "รากรูนโลก (Lv. 190-200 ⭐)"
       }
     ]
+  },
+  {
+    "group": "⚡ อาณาจักรฟ้าแตก - โลกที่ 3 · 2 ดาว (Lv. 200-220)",
+    "maps": [
+      {
+        "value": "ทุ่งดอกไม้ชายป่า",
+        "label": "ทุ่งดอกไม้ชายป่า (Lv. 200-206 ⭐⭐)"
+      },
+      {
+        "value": "ทะเลทรายเทวรูป",
+        "label": "ทะเลทรายเทวรูป (Lv. 204-210 ⭐⭐)"
+      },
+      {
+        "value": "ทุ่งผลึก",
+        "label": "ทุ่งผลึก (Lv. 208-215 ⭐⭐)"
+      },
+      {
+        "value": "ถ้ำหมอกวิญญาณ",
+        "label": "ถ้ำหมอกวิญญาณ (Lv. 208-215 ⭐⭐)"
+      },
+      {
+        "value": "ทุ่งลาวาดำ",
+        "label": "ทุ่งลาวาดำ (Lv. 212-220 ⭐⭐)"
+      }
+    ]
+  },
+  {
+    "group": "🔥 อาณาจักรฟ้าแตก - โลกที่ 3 · 3 ดาว (Lv. 215-238)",
+    "maps": [
+      {
+        "value": "ป่าดึกดำบรรพ์",
+        "label": "ป่าดึกดำบรรพ์ (Lv. 215-222 ⭐⭐⭐)"
+      },
+      {
+        "value": "ค่ายออคป่าสน",
+        "label": "ค่ายออคป่าสน (Lv. 222-230 ⭐⭐⭐)"
+      },
+      {
+        "value": "หุบลาวาลึก",
+        "label": "หุบลาวาลึก (Lv. 225-232 ⭐⭐⭐)"
+      },
+      {
+        "value": "ต้นไม้บรรพกาล",
+        "label": "ต้นไม้บรรพกาล (Lv. 228-235 ⭐⭐⭐)"
+      },
+      {
+        "value": "ยอดผลึกน้ำแข็ง",
+        "label": "ยอดผลึกน้ำแข็ง (Lv. 230-238 ⭐⭐⭐)"
+      }
+    ]
+  },
+  {
+    "group": "🌙 อาณาจักรฟ้าแตก - โลกที่ 3 · 2 พระจันทร์ม่วง (Lv. 210-225)",
+    "maps": [
+      {
+        "value": "ถ้ำวิญญาณครวญ",
+        "label": "ถ้ำวิญญาณครวญ (Lv. 210-217 🌙🌙)"
+      },
+      {
+        "value": "ถ้ำธารน้ำแข็ง",
+        "label": "ถ้ำธารน้ำแข็ง (Lv. 218-225 🌙🌙)"
+      }
+    ]
   }
 ];
+
+function buildTargetMapOptionsHtml() {
+  return PLAN_MAP_OPTIONS.map(grp =>
+    `<optgroup label="${escapeHTML(grp.group)}">${(grp.maps || []).map(m =>
+      `<option value="${escapeHTML(m.value)}">${escapeHTML(m.label)}</option>`
+    ).join('')}</optgroup>`
+  ).join('');
+}
+
+function formatAtlasZoneBadge(z) {
+  const moons = Math.max(0, Number(z && z.moons) || 0);
+  const stars = Math.max(0, Number(z && z.stars) || 0);
+  if (moons >= 2) return ' ' + '🌙'.repeat(Math.min(3, moons));
+  if (stars >= 2) return ' ' + '⭐'.repeat(Math.min(3, stars));
+  if ((z && z.star) || stars === 1) return ' ⭐';
+  return '';
+}
+
+function mergeWorldAtlasIntoPlanMapOptions(atlas) {
+  const zones = atlas && Array.isArray(atlas.zones) ? atlas.zones : [];
+  if (!zones.length) return 0;
+  const worldNames = Object.assign({ 1: 'Aetheria', 2: 'ดินแดนรูน', 3: 'อาณาจักรฟ้าแตก', 4: 'แดนปีศาจ' }, (atlas && atlas.worlds) || {});
+  const known = new Set();
+  for (const grp of PLAN_MAP_OPTIONS) {
+    for (const m of (grp.maps || [])) {
+      known.add(String(m.value || '').trim());
+    }
+  }
+  let added = 0;
+  const ensureGroup = (groupLabel) => {
+    let g = PLAN_MAP_OPTIONS.find(x => x.group === groupLabel);
+    if (!g) {
+      g = { group: groupLabel, maps: [] };
+      PLAN_MAP_OPTIONS.push(g);
+    }
+    return g;
+  };
+  for (const z of zones) {
+    if (!z || !z.mapId || z.draft === true) continue;
+    const mapName = String(z.mapName || z.name || '').trim();
+    if (!mapName || known.has(mapName)) continue;
+    known.add(mapName);
+    const w = Math.max(1, Number(z.world) || 1);
+    const moons = Math.max(0, Number(z.moons) || 0);
+    const stars = Math.max(0, Number(z.stars) || 0);
+    const lv = Array.isArray(z.level) ? [Number(z.level[0]) || 0, Number(z.level[1]) || Number(z.level[0]) || 0] : [0, 0];
+    const lvText = lv[0] > 0 ? (lv[1] > lv[0] ? `Lv. ${lv[0]}-${lv[1]}` : `Lv. ${lv[0]}`) : '';
+    const badge = formatAtlasZoneBadge(z);
+    const label = lvText ? `${mapName} (${lvText}${badge})` : `${mapName}${badge}`;
+    let groupLabel = `🗺️ ${worldNames[w] || ('โลกที่ ' + w)} - โลกที่ ${w}`;
+    if (w === 3) {
+      if (moons === 2) groupLabel = '🌙 อาณาจักรฟ้าแตก - โลกที่ 3 · 2 พระจันทร์ม่วง (Lv. 210-225)';
+      else if (moons > 2) groupLabel = `🌙 อาณาจักรฟ้าแตก - โลกที่ 3 · ${moons} พระจันทร์ม่วง`;
+      else if (stars === 3) groupLabel = '🔥 อาณาจักรฟ้าแตก - โลกที่ 3 · 3 ดาว (Lv. 215-238)';
+      else if (stars === 2) groupLabel = '⚡ อาณาจักรฟ้าแตก - โลกที่ 3 · 2 ดาว (Lv. 200-220)';
+    } else if (w === 2) {
+      groupLabel = '❄️ ดินแดนรูน - โลกที่ 2 (Lv. 150-200)';
+    } else if (w === 4) {
+      groupLabel = '👿 แดนปีศาจ - โลกที่ 4';
+    } else if (/^w1_cave_/i.test(String(z.mapId || ''))) {
+      groupLabel = '🕳️ ถ้ำผาทราย - โลกที่ 1 (Lv. 60-140)';
+    }
+    ensureGroup(groupLabel).maps.push({ value: mapName, label });
+    added++;
+  }
+  return added;
+}
+
+function refreshTargetMapSelects() {
+  const html = buildTargetMapOptionsHtml();
+  document.querySelectorAll('#p-target-map-select').forEach(sel => {
+    if (window.PmUiGuard && window.PmUiGuard.isSelectBusy(sel)) return;
+    const prev = sel.value;
+    sel.innerHTML = html;
+    if (prev) sel.value = prev;
+  });
+}
+
+let worldAtlasLoadedOnce = false;
+async function loadWorldAtlasIntoMapOptions() {
+  if (worldAtlasLoadedOnce) return;
+  worldAtlasLoadedOnce = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/world-atlas`);
+    const data = await res.json();
+    if (!data || !data.success || !Array.isArray(data.zones)) return;
+    const added = mergeWorldAtlasIntoPlanMapOptions(data);
+    if (added > 0) refreshTargetMapSelects();
+  } catch (_) {}
+}
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { loadWorldAtlasIntoMapOptions(); }, { once: true });
+  } else {
+    loadWorldAtlasIntoMapOptions();
+  }
+}
 
 // Class ids as the game uses them (lowercase)
 const PLAN_CLASS_OPTIONS = [
@@ -11604,7 +11740,7 @@ function draftSet(field, val) {
     renderTriggerDialog();
     return;
   }
-  if (field === 'targetLevel') planDraft.targetLevel = Math.max(1, Math.min(200, parseInt(val, 10) || 1));
+  if (field === 'targetLevel') planDraft.targetLevel = Math.max(1, Math.min(300, parseInt(val, 10) || 1));
   else if (field === 'targetZeny') planDraft.targetZeny = Math.max(1, parseInt(String(val).replace(/[^0-9]/g, ''), 10) || 1);
   else planDraft[field] = val;
   const head = document.querySelector('#pe-trigger-dialog .pe-dlg-when-text');
@@ -11650,7 +11786,7 @@ function renderTriggerDialog() {
             ${isZeny ? `
               <label>เมื่อมีเงิน ≥ <input type="number" class="form-input" min="1" step="1000" value="${Number(t.targetZeny) || 20000}" oninput="draftSet('targetZeny', this.value)"> z</label>
             ` : `
-              <label>ถึง ${isJob ? 'Job' : 'Base'} Lv. <input type="number" class="form-input" min="1" max="200" value="${parseInt(t.targetLevel, 10) || 1}" oninput="draftSet('targetLevel', this.value)"></label>
+              <label>ถึง ${isJob ? 'Job' : 'Base'} Lv. <input type="number" class="form-input" min="1" max="300" value="${parseInt(t.targetLevel, 10) || 1}" oninput="draftSet('targetLevel', this.value)"></label>
               ${isJob ? `
               <label>ของอาชีพ
                 <select class="form-select" onchange="draftSet('classId', this.value)">

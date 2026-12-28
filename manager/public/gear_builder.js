@@ -540,7 +540,7 @@
     if (t.classList.contains('gb-reserve-inp')) { t.value = num(parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); return; }
     if (t.dataset.gb === 'zeny') { t.value = num(parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
     if (t.dataset.gb === 'maxprice') { t.value = num(parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
-    if (t.dataset.gb === 'lv') { t.value = Math.min(99, parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
+    if (t.dataset.gb === 'lv') { t.value = Math.min(300, parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
   }
   function onInput(e) {
     const t = e.target;
@@ -548,7 +548,7 @@
     if (t.classList.contains('gb-reserve-inp')) { gp().reserveZeny = parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0; return; }
     if (t.dataset.gb === 'zeny') { const st = stepById(t.dataset.id); if (st) st.zeny = parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0; }
     if (t.dataset.gb === 'maxprice') { const st = stepById(t.dataset.id); if (st) st.maxPrice = parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0; }
-    if (t.dataset.gb === 'lv') { const st = stepById(t.dataset.id); if (st) st.minLevel = Math.min(99, parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
+    if (t.dataset.gb === 'lv') { const st = stepById(t.dataset.id); if (st) st.minLevel = Math.min(300, parseInt(String(t.value).replace(/[^0-9]/g, ''), 10) || 0); }
   }
 
   async function loadItems() {

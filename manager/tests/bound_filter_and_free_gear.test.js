@@ -216,7 +216,7 @@ test('server.js consolidation filter skips bound items and wires freeGearConfig 
   assert.match(appJsSrc, /id="p-free-gear-armor-set"/);
   assert.match(appJsSrc, /type:\s*'update-free-gear'/);
   assert.match(appJsSrc, /syncCb\('#p-free-gear-enabled',\s*fg\.enabled !== false\)/);
-  assert.match(indexHtmlSrc, /app\.js\?v=4\.63\.26/);
+  assert.match(indexHtmlSrc, /app\.js\?v=4\.63\.(2[6-9]|[3-9]\d)/);
   assert.match(indexHtmlSrc, /update_log\.js\?v=4\.63\.(2[6-9]|[3-9]\d)/);
   assert.match(updateLogSrc, /version:\s*'v4\.63\.26'/);
 

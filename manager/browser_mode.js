@@ -5317,7 +5317,7 @@ function createBrowserMode({ rootDir, sessionsDir, getSettings, loadProfiles, is
         const result = await send('Runtime.evaluate', {
           expression: `(() => {
             try {
-              const norm = s => String(s || '').replace(/⭐/g, '').replace(/\\s+/g, ' ').trim();
+              const norm = s => String(s || '').replace(/[⭐🌙]/g, '').replace(/\\s+/g, ' ').trim();
               const isInvalid = t => !t || t === '--' || t === '-' || /^\\d+\\s*ms$/i.test(t) || /^ch\\.?\\s*\\d+$/i.test(t) || /^\\(\\d+\\s*,\\s*\\d+\\)$/.test(t);
               let mapName = '';
               const el = document.querySelector('.minimap-name, .minimap-title, [class*="map-name"], [class*="map-title"]');

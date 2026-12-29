@@ -145,11 +145,12 @@ function sanitizeAutoSellConfig(raw) {
     const id = String(r.id || `rule_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`);
     const minQty = Math.max(1, Math.min(99999, parseInt(r.minQty, 10) || 1));
     const sellMode = r.sellMode === 'min' ? 'min' : 'all';
+    const maxUnitPrice = Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0));
     const enabled = r.enabled !== false;
     const key = itemName ? itemName.toLowerCase() : `__empty_${id}`;
     if (itemName && seen.has(key)) return;
     if (itemName) seen.add(key);
-    rules.push({ id, itemName, minQty, sellMode, enabled });
+    rules.push({ id, itemName, minQty, sellMode, maxUnitPrice, enabled });
   });
   const dh = Number(cfg.durationHours);
   const out = {
@@ -216,6 +217,7 @@ function ensureCardsInProfileAutoSellStore(profileId, cardNames, preloadedAllSto
       return newer ? Object.assign({}, sr, {
         minQty: newer.minQty !== undefined ? newer.minQty : sr.minQty,
         sellMode: newer.sellMode === 'min' ? 'min' : (newer.sellMode === 'all' ? 'all' : sr.sellMode),
+        maxUnitPrice: newer.maxUnitPrice !== undefined ? newer.maxUnitPrice : sr.maxUnitPrice,
         enabled: newer.enabled !== undefined ? newer.enabled : sr.enabled
       }) : sr;
     }) : [];
@@ -256,6 +258,7 @@ function ensureCardsInProfileAutoSellStore(profileId, cardNames, preloadedAllSto
       itemName: cardName,
       minQty: 1,
       sellMode: 'min',
+      maxUnitPrice: 0,
       enabled: true
     });
     addedCards.push(cardName);
@@ -345,6 +348,7 @@ function buildEnsureCardAutoSellSnippet(cardNames, options = {}) {
         itemName: nm,
         minQty: 1,
         sellMode: 'min',
+        maxUnitPrice: 0,
         enabled: true
       });
       added.push(nm);
@@ -1681,6 +1685,7 @@ function createCardMarketService({
 
 module.exports = {
   createCardMarketService,
+  sanitizeAutoSellConfig,
   ensureCardsInProfileAutoSellStore,
   buildEnsureCardAutoSellSnippet,
   migrateCorruptedCardSellModesOnce,

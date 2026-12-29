@@ -67,11 +67,12 @@ function sanitizeAutoSellConfig(raw) {
     const id = String(r.id || `rule_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`);
     const minQty = Math.max(1, Math.min(99999, parseInt(r.minQty, 10) || 1));
     const sellMode = r.sellMode === 'min' ? 'min' : 'all';
+    const maxUnitPrice = Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0));
     const enabled = r.enabled !== false;
     const key = itemName ? itemName.toLowerCase() : `__empty_${id}`;
     if (itemName && seen.has(key)) return;
     if (itemName) seen.add(key);
-    rules.push({ id, itemName, minQty, sellMode, enabled });
+    rules.push({ id, itemName, minQty, sellMode, maxUnitPrice, enabled });
   });
   return {
     enabled: Boolean(cfg.enabled),
@@ -309,6 +310,7 @@ function buildAutoSellReadCode() {
           itemName: String(r.itemName || '').trim(),
           minQty: Math.max(1, Number(r.minQty) || 1),
           sellMode: r.sellMode === 'min' ? 'min' : 'all',
+          maxUnitPrice: Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0)),
           enabled: r.enabled !== false
         }))
       },
@@ -2221,16 +2223,26 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
             const slotItem = bag.find(b => b && Number(b.slot) === Number(payload.slot));
             const itemName = String((slotItem && slotItem.name) || '').trim();
             const norm = itemName.toLowerCase();
-            if (norm && window.__isAutoSellingNow && !window.__pmAllowManualSingleRuleList) {
+            if (norm && (window.__isAutoSellingNow || window.__pmAllowManualSingleRuleList)) {
               const rules = (window.__autoMarketSellConfig && Array.isArray(window.__autoMarketSellConfig.rules)) ? window.__autoMarketSellConfig.rules : [];
               const matchedRule = rules.find(r => r && r.enabled !== false && String(r.itemName || '').trim().toLowerCase() === norm);
-              if (matchedRule && matchedRule.sellMode === 'min') {
+              if (matchedRule && matchedRule.sellMode === 'min' && window.__isAutoSellingNow && !window.__pmAllowManualSingleRuleList) {
                 const activeSame = (window.__myMarketActiveNameCounts && Number(window.__myMarketActiveNameCounts[norm])) || 0;
                 const recentUntil = (window.__pmRecentMinListedUntil && Number(window.__pmRecentMinListedUntil[norm])) || 0;
                 if (!window.__myMarketMineVerified || activeSame >= 1 || recentUntil > Date.now()) {
                   console.log('%c[PmheeAether AutoSell] ⏸️ ข้ามการลงขายซ้ำ ' + itemName + ' (ตั้งขายทีละชิ้น: มีวางขายในตลาดอยู่แล้ว รอขายออกก่อน)', 'color: #f59e0b;');
                   return;
                 }
+              }
+              const rid = String((matchedRule && matchedRule.id) || '');
+              const maxUnit = (matchedRule && !rid.startsWith('rule_sniper_') && !rid.startsWith('rule_relist_') && Number(matchedRule.maxUnitPrice) > 0)
+                ? Math.max(0, Math.min(1000000000, Math.floor(Number(matchedRule.maxUnitPrice))))
+                : 0;
+              const pQty = Math.max(1, Number(payload.qty) || 1);
+              if (maxUnit > 0 && Number(payload.price) > maxUnit * pQty) {
+                const cappedTotal = maxUnit * pQty;
+                console.log('%c[PmheeAether AutoSell] 🔒 จำกัดราคาตามเพดาน ' + itemName + ': ' + Math.round(Number(payload.price) / pQty).toLocaleString() + ' → ' + maxUnit.toLocaleString() + ' z/ชิ้น (รวม ' + cappedTotal.toLocaleString() + ' z)', 'color: #f59e0b; font-weight: bold;');
+                payload = Object.assign({}, payload, { price: cappedTotal });
               }
             }
             if (norm && typeof window.__pmRecordOptimisticMarketList === 'function') {
@@ -2701,6 +2713,18 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
             continue;
           }
 
+          const userRule = (window.__autoMarketSellConfig && Array.isArray(window.__autoMarketSellConfig.rules))
+            ? window.__autoMarketSellConfig.rules.find(r => {
+                if (!r || r.enabled === false) return false;
+                const rid = String(r.id || '');
+                if (rid.startsWith('rule_sniper_') || rid.startsWith('rule_relist_')) return false;
+                return String(r.itemName || r.name || '').trim().toLowerCase() === entry.normName;
+              })
+            : null;
+          const userMaxUnitPrice = (userRule && Number(userRule.maxUnitPrice) > 0)
+            ? Math.max(0, Math.min(1000000000, Math.floor(Number(userRule.maxUnitPrice))))
+            : 0;
+
           let unitPrice = 0;
           if (typeof window.fetchItemSmartSellPrice === 'function') {
             try {
@@ -2723,6 +2747,10 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
           if (sniperFloor > 0 && unitPrice > 0 && unitPrice < sniperFloor) {
             unitPrice = sniperFloor;
           }
+          if (userMaxUnitPrice > 0 && unitPrice > userMaxUnitPrice) {
+            console.log('%c[PmheeAether Market] 🔒 จำกัดราคาตั้งขายกลับตามเพดาน ' + (sampleItem.name || entry.itemName) + ': ' + unitPrice.toLocaleString() + ' → ' + userMaxUnitPrice.toLocaleString() + ' z/ชิ้น', 'color: #f59e0b; font-weight: bold;');
+            unitPrice = userMaxUnitPrice;
+          }
 
           if (!(unitPrice > 0)) {
             window.__pmAutoRelistCooldownUntil[entry.normName] = Date.now() + 120000;
@@ -2736,15 +2764,6 @@ function buildMarketGlobalRuntimeSnippet(globalSettings) {
           const activeSameCount = activeList.filter(
             a => a && String((a.item && a.item.name) || '').trim().toLowerCase() === entry.normName
           ).length;
-
-          const userRule = (window.__autoMarketSellConfig && Array.isArray(window.__autoMarketSellConfig.rules))
-            ? window.__autoMarketSellConfig.rules.find(r => {
-                if (!r || r.enabled === false) return false;
-                const rid = String(r.id || '');
-                if (rid.startsWith('rule_sniper_') || rid.startsWith('rule_relist_')) return false;
-                return String(r.itemName || r.name || '').trim().toLowerCase() === entry.normName;
-              })
-            : null;
 
           const isCardName = /\\bcard\\b|การ์ด/i.test(String(sampleItem.name || entry.itemName || ''));
           const isMinRule = Boolean(userRule && userRule.sellMode === 'min') || (isCardName && !(userRule && userRule.sellMode === 'all'));
@@ -3922,6 +3941,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
             itemName: String(r.itemName || '').trim(),
             minQty: Math.max(1, Number(r.minQty) || 1),
             sellMode: r.sellMode === 'min' ? 'min' : 'all',
+            maxUnitPrice: Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0)),
             enabled: r.enabled !== false
           }));
           const cleanCfg = saveProfileAutoSellStore(tp.id, {
@@ -4199,7 +4219,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
             existing.enabled = true;
           } else {
             const defMode = /\\bcard\\b|การ์ด/i.test(name) ? 'min' : 'all';
-            c.rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: name, minQty: ${minQty}, sellMode: defMode, enabled: true });
+            c.rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: name, minQty: ${minQty}, sellMode: defMode, maxUnitPrice: 0, enabled: true });
           }
           c.enabled = true;
           delete c.__userClearedAt;
@@ -4409,6 +4429,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
                 const prev = byName.get(k);
                 prev.minQty = r.minQty;
                 prev.sellMode = r.sellMode;
+                prev.maxUnitPrice = Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0));
                 prev.enabled = r.enabled !== false;
               } else {
                 byName.set(k, {
@@ -4416,6 +4437,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
                   itemName: r.itemName.trim(),
                   minQty: r.minQty,
                   sellMode: r.sellMode,
+                  maxUnitPrice: Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0)),
                   enabled: r.enabled !== false
                 });
               }
@@ -4427,6 +4449,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
               itemName: String(r.itemName || '').trim(),
               minQty: Math.max(1, Number(r.minQty) || 1),
               sellMode: r.sellMode === 'min' ? 'min' : 'all',
+              maxUnitPrice: Math.max(0, Math.min(1000000000, parseInt(r.maxUnitPrice, 10) || 0)),
               enabled: r.enabled !== false
             }));
           }
@@ -4560,5 +4583,7 @@ module.exports = {
   handleInventoryMarketRoute,
   WITCH_HAZEL_ITEMS,
   loadGlobalMarketSettings,
-  buildMarketGlobalRuntimeSnippet
+  buildMarketGlobalRuntimeSnippet,
+  sanitizeAutoSellConfig,
+  buildAutoSellReadCode
 };

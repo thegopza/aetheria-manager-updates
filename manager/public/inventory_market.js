@@ -1213,7 +1213,7 @@
       const name = ${JSON.stringify(name)};
       if (c.rules.some(r => r && String(r.itemName || '').trim().toLowerCase() === name.toLowerCase())) return { success: true, exists: true };
       const defMode = /\\bcard\\b|การ์ด/i.test(name) ? 'min' : 'all';
-      c.rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: name, minQty: ${minQty}, sellMode: defMode, enabled: true });
+      c.rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: name, minQty: ${minQty}, sellMode: defMode, maxUnitPrice: 0, enabled: true });
       delete c.__userClearedAt;
       try { localStorage.setItem('pelican_auto_market_sell_cfg', JSON.stringify(c)); } catch (e) { return { success: false, error: e.message }; }
       try { const box = document.getElementById('p-autosell-hud-rules-container'); if (box && typeof window.renderAutoSellHudRulesHtml === 'function') box.innerHTML = window.renderAutoSellHudRulesHtml(); } catch (e) {}
@@ -1311,6 +1311,7 @@
       newName: '',
       newMin: 10,
       newMode: 'all',
+      newMaxPrice: 0,
       copyOpen: false,
       copyMode: 'replace', // 'replace' | 'merge'
       copyEnabled: true,
@@ -1478,7 +1479,7 @@
         e.preventDefault();
         runBrowseSearch();
       }
-      if (e.key === 'Enter' && (e.target.dataset.as === 'new-name' || e.target.dataset.as === 'new-min')) {
+      if (e.key === 'Enter' && (e.target.dataset.as === 'new-name' || e.target.dataset.as === 'new-min' || e.target.dataset.as === 'new-max-price')) {
         e.preventDefault();
         addAutoSellRuleFromBar();
       }
@@ -1492,6 +1493,7 @@
       }
       if (e.target.dataset.as === 'new-name') hub.autoSell.newName = e.target.value;
       if (e.target.dataset.as === 'new-min') hub.autoSell.newMin = Math.max(1, parseInt(e.target.value, 10) || 1);
+      if (e.target.dataset.as === 'new-max-price') hub.autoSell.newMaxPrice = Math.max(0, Math.min(1000000000, parseInt(e.target.value, 10) || 0));
       if (e.target.dataset.as === 'filter-q') {
         hub.autoSell.filterQ = e.target.value;
         renderAutoSellRulesOnly();
@@ -1516,6 +1518,14 @@
           const card = e.target.closest('.im-as-card');
           const minOpt = card && card.querySelector('.im-as-mode-select option[value="min"]');
           if (minOpt) minOpt.textContent = `ขายทีละ ${rule.minQty} ชิ้น`;
+          scheduleSaveAutoSellHub();
+        }
+      }
+      if (e.target.dataset.asRuleMaxPrice) {
+        const rid = e.target.dataset.asRuleMaxPrice;
+        const rule = (hub.autoSell.config.rules || []).find(r => r.id === rid);
+        if (rule) {
+          rule.maxUnitPrice = Math.max(0, Math.min(1000000000, parseInt(e.target.value, 10) || 0));
           scheduleSaveAutoSellHub();
         }
       }
@@ -1802,26 +1812,32 @@
     const sellMode = customMode !== undefined
       ? (customMode === 'min' ? 'min' : 'all')
       : (st.newMode === 'min' ? 'min' : (isQuickPick && isCard ? 'min' : 'all'));
+    const maxUnitPrice = isQuickPick ? 0 : Math.max(0, Math.min(1000000000, parseInt(st.newMaxPrice, 10) || 0));
     if (!Array.isArray(st.config.rules)) st.config.rules = [];
     const existing = st.config.rules.find(r => r && String(r.itemName || '').trim().toLowerCase() === name.toLowerCase());
     if (existing) {
       existing.minQty = minQty;
       if (!isQuickPick) {
         existing.sellMode = sellMode;
+        existing.maxUnitPrice = maxUnitPrice;
       }
       existing.enabled = true;
-      toast(`ℹ️ อัปเดต "${name}" ในรายการ Auto Sell (ครบ ≥ ${minQty} ชิ้น)`);
+      toast(`ℹ️ อัปเดต "${name}" ในรายการ Auto Sell (ครบ ≥ ${minQty} ชิ้น${existing.maxUnitPrice > 0 ? ` · เพดาน ≤ ${existing.maxUnitPrice.toLocaleString()} Æ` : ''})`);
     } else {
       st.config.rules.unshift({
         id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         itemName: name,
         minQty,
         sellMode,
+        maxUnitPrice,
         enabled: true
       });
-      toast(`➕ เพิ่ม "${name}" เข้ารายการ Auto Sell แล้ว (ครบ ≥ ${minQty} ชิ้น)`);
+      toast(`➕ เพิ่ม "${name}" เข้ารายการ Auto Sell แล้ว (ครบ ≥ ${minQty} ชิ้น${maxUnitPrice > 0 ? ` · เพดาน ≤ ${maxUnitPrice.toLocaleString()} Æ` : ''})`);
     }
-    if (!isQuickPick) st.newName = '';
+    if (!isQuickPick) {
+      st.newName = '';
+      st.newMaxPrice = 0;
+    }
     saveAutoSellHub(false);
     renderAutoSellHub();
   }
@@ -2038,6 +2054,13 @@
               <option value="min" ${r.sellMode === 'min' ? 'selected' : ''}>ขายทีละ ${Number(r.minQty) || 1} ชิ้น</option>
             </select>
           </div>
+          <div class="im-as-card-cap" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;font-size:10.5px;color:#cbd5e1;">
+            <span style="white-space:nowrap;">เพดาน/ชิ้น ≤</span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <input type="number" min="0" max="1000000000" step="100" class="im-as-min-input" style="width:98px;color:#fbbf24;border-color:rgba(251,191,36,0.45);" value="${Number(r.maxUnitPrice) > 0 ? Number(r.maxUnitPrice) : ''}" placeholder="ไม่จำกัด" title="ราคาเพดานสูงสุดต่อชิ้น (0 หรือเว้นว่าง = ไม่จำกัด)" data-as-rule-max-price="${esc(r.id)}">
+              <span style="font-size:10px;color:#94a3b8;">Æ</span>
+            </div>
+          </div>
           <div class="im-as-card-foot">
             ${buildAutoSellRuleStatusBadge(r)}
             <button type="button" class="im-btn ${canSellNow ? 'primary' : 'ghost'} xs" data-as-sell-now="${esc(r.id)}" ${canSellNow ? '' : 'disabled'} title="สั่งประเมินราคาและลงขายในตลาดกลางทันที">
@@ -2153,12 +2176,17 @@
 
         <!-- ADD NEW RULE BAR -->
         <div class="im-as-add-card">
-          <div class="im-as-add-row">
+          <div class="im-as-add-row" style="grid-template-columns: 1.4fr auto auto auto auto;">
             <input type="text" class="im-input" list="im-as-bag-datalist" data-as="new-name" value="${esc(st.newName)}" placeholder="พิมพ์หรือเลือกชื่อไอเทมที่จะตั้งขายอัตโนมัติ เช่น Elunium, Halloween Box, Slime Card...">
             <div class="im-as-add-min">
               <span>ครบ ≥</span>
               <input type="number" min="1" max="99999" class="im-input" data-as="new-min" value="${Number(st.newMin) || 10}">
               <span>ชิ้น</span>
+            </div>
+            <div class="im-as-add-min" title="ราคาเพดานสูงสุดต่อชิ้น (0 หรือเว้นว่าง = ไม่จำกัด)">
+              <span>เพดาน ≤</span>
+              <input type="number" min="0" max="1000000000" step="100" class="im-input" style="width:92px;color:#fbbf24;" data-as="new-max-price" value="${Number(st.newMaxPrice) > 0 ? Number(st.newMaxPrice) : ''}" placeholder="ไม่จำกัด">
+              <span>Æ</span>
             </div>
             <select class="im-select" data-as="new-mode">
               <option value="all" ${st.newMode !== 'min' ? 'selected' : ''}>ขายหมดในตัว</option>

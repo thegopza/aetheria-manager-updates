@@ -232,6 +232,14 @@ function loadPresets() {
             enabled: true,
             armorSet: "auto"
           },
+          standSpotConfig: {
+            enabled: false,
+            map: "",
+            tileX: null,
+            tileY: null,
+            toleranceTiles: 2,
+            returnIfDrifted: true
+          },
           authConfig: {
             enabled: true,
             autoResumeBot: true,
@@ -2775,6 +2783,7 @@ function buildClientActionEvalCode(payload) {
           window.__inGameAutoCombatConfig.lootWhen = (patch.lootWhen === 'clear' && hasPet) ? 'clear' : 'first';
         }
         if (patch.flyWing !== undefined) window.__inGameAutoCombatConfig.flyWing = !!patch.flyWing;
+        if (patch.stayAlert !== undefined) window.__inGameAutoCombatConfig.stayAlert = !!patch.stayAlert;
       }
       try { localStorage.setItem('pelican_ingame_auto_cfg', JSON.stringify(window.__inGameAutoCombatConfig)); } catch (e) {}
       if (typeof window.applyInGameAutoCombatSettings === 'function') {
@@ -2796,6 +2805,103 @@ function buildClientActionEvalCode(payload) {
       }
       if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
       return { success: true, sent, config: window.__inGameAutoCombatConfig };
+    })()`;
+  } else if (payload.type === 'update-stand-spot') {
+    const rawCfg = payload.config || {};
+    const patch = {};
+    if (rawCfg.enabled !== undefined) patch.enabled = !!rawCfg.enabled;
+    if (rawCfg.map !== undefined) patch.map = String(rawCfg.map || '').replace(/[⭐🌙]/g, '').trim();
+    if (rawCfg.tileX !== undefined) {
+      patch.tileX = (rawCfg.tileX === null || rawCfg.tileX === '') ? null : (Number.isFinite(Number(rawCfg.tileX)) ? Math.round(Number(rawCfg.tileX)) : null);
+    }
+    if (rawCfg.tileY !== undefined) {
+      patch.tileY = (rawCfg.tileY === null || rawCfg.tileY === '') ? null : (Number.isFinite(Number(rawCfg.tileY)) ? Math.round(Number(rawCfg.tileY)) : null);
+    }
+    if (rawCfg.toleranceTiles !== undefined) {
+      patch.toleranceTiles = Math.max(1, Math.min(20, Math.round(Number(rawCfg.toleranceTiles) || 2)));
+    }
+    if (rawCfg.returnIfDrifted !== undefined) patch.returnIfDrifted = !!rawCfg.returnIfDrifted;
+    return `(() => {
+      const patch = ${JSON.stringify(patch)};
+      const sanitize = (base, p) => {
+        const next = Object.assign({ enabled: false, map: '', tileX: null, tileY: null, toleranceTiles: 2, returnIfDrifted: true }, base || {}, p || {});
+        next.enabled = !!next.enabled;
+        next.map = String(next.map || '').replace(/[⭐🌙]/g, '').trim();
+        next.tileX = (next.tileX === null || next.tileX === '' || !Number.isFinite(Number(next.tileX))) ? null : Math.round(Number(next.tileX));
+        next.tileY = (next.tileY === null || next.tileY === '' || !Number.isFinite(Number(next.tileY))) ? null : Math.round(Number(next.tileY));
+        next.toleranceTiles = Math.max(1, Math.min(20, Math.round(Number(next.toleranceTiles) || 2)));
+        next.returnIfDrifted = next.returnIfDrifted !== false;
+        return next;
+      };
+      let cfgNow;
+      if (typeof window.setStandSpotConfig === 'function') {
+        cfgNow = window.setStandSpotConfig(patch) || window.__standSpotConfig;
+      } else {
+        let cur = (window.__standSpotConfig && typeof window.__standSpotConfig === 'object') ? window.__standSpotConfig : null;
+        if (!cur) {
+          try { cur = JSON.parse(localStorage.getItem('pelican_stand_spot_cfg') || '{}') || {}; } catch (_) { cur = {}; }
+        }
+        cfgNow = sanitize(cur, patch);
+        window.__standSpotConfig = cfgNow;
+        try { localStorage.setItem('pelican_stand_spot_cfg', JSON.stringify(cfgNow)); } catch (_) {}
+      }
+      cfgNow = sanitize(cfgNow, {});
+      const enEl = document.getElementById('p-stand-spot-enabled');
+      if (enEl) enEl.checked = !!cfgNow.enabled;
+      const xEl = document.getElementById('p-stand-spot-x');
+      if (xEl) xEl.value = cfgNow.tileX !== null ? String(cfgNow.tileX) : '';
+      const yEl = document.getElementById('p-stand-spot-y');
+      if (yEl) yEl.value = cfgNow.tileY !== null ? String(cfgNow.tileY) : '';
+      const tolEl = document.getElementById('p-stand-spot-tol');
+      if (tolEl) tolEl.value = String(cfgNow.toleranceTiles);
+      const retEl = document.getElementById('p-stand-spot-return');
+      if (retEl) retEl.checked = cfgNow.returnIfDrifted !== false;
+      const sumEl = document.getElementById('p-stand-spot-summary');
+      if (sumEl) {
+        sumEl.innerText = (cfgNow.tileX !== null && cfgNow.tileY !== null)
+          ? (cfgNow.map ? (cfgNow.map + ' (' + cfgNow.tileX + ', ' + cfgNow.tileY + ')') : ('(' + cfgNow.tileX + ', ' + cfgNow.tileY + ')'))
+          : 'ยังไม่ได้ตั้งพิกัด';
+      }
+      if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
+      return { success: true, config: cfgNow };
+    })()`;
+  } else if (payload.type === 'capture-stand-spot') {
+    return `(() => {
+      if (typeof window.captureCurrentStandSpot === 'function') {
+        return window.captureCurrentStandSpot();
+      }
+      const pos = window.__currentPos || null;
+      const tx = pos && Number.isFinite(Number(pos.tileX)) ? Math.round(Number(pos.tileX)) : (pos && Number.isFinite(Number(pos.x)) && Number(pos.x) > 0 ? Math.floor(Number(pos.x) / 32) : null);
+      const ty = pos && Number.isFinite(Number(pos.tileY)) ? Math.round(Number(pos.tileY)) : (pos && Number.isFinite(Number(pos.y)) && Number(pos.y) > 0 ? Math.floor(Number(pos.y) / 32) : null);
+      if (tx === null || ty === null) {
+        return { success: false, error: 'ไม่พบพิกัดตัวละครปัจจุบัน' };
+      }
+      const rawMap = (typeof window.getCurrentMapName === 'function') ? window.getCurrentMapName() : '';
+      const map = String(rawMap || '').replace(/[⭐🌙]/g, '').trim();
+      let cur = (window.__standSpotConfig && typeof window.__standSpotConfig === 'object') ? window.__standSpotConfig : null;
+      if (!cur) {
+        try { cur = JSON.parse(localStorage.getItem('pelican_stand_spot_cfg') || '{}') || {}; } catch (_) { cur = {}; }
+      }
+      const next = Object.assign({ enabled: false, map: '', tileX: null, tileY: null, toleranceTiles: 2, returnIfDrifted: true }, cur, {
+        enabled: true,
+        map: map,
+        tileX: tx,
+        tileY: ty
+      });
+      next.toleranceTiles = Math.max(1, Math.min(20, Math.round(Number(next.toleranceTiles) || 2)));
+      next.returnIfDrifted = next.returnIfDrifted !== false;
+      window.__standSpotConfig = next;
+      try { localStorage.setItem('pelican_stand_spot_cfg', JSON.stringify(next)); } catch (_) {}
+      const enEl = document.getElementById('p-stand-spot-enabled');
+      if (enEl) enEl.checked = true;
+      const xEl = document.getElementById('p-stand-spot-x');
+      if (xEl) xEl.value = String(tx);
+      const yEl = document.getElementById('p-stand-spot-y');
+      if (yEl) yEl.value = String(ty);
+      const sumEl = document.getElementById('p-stand-spot-summary');
+      if (sumEl) sumEl.innerText = map ? (map + ' (' + tx + ', ' + ty + ')') : ('(' + tx + ', ' + ty + ')');
+      if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
+      return { success: true, config: next };
     })()`;
   } else if (payload.type === 'walk-to-map') {
     return `(() => {
@@ -2861,7 +2967,7 @@ function buildClientActionEvalCode(payload) {
     const cfg = payload.config || {};
     return `(() => {
       if (!window.__buffPotionConfig) {
-        try { window.__buffPotionConfig = JSON.parse(localStorage.getItem('pelican_buff_potions_cfg') || '{}') || {}; } catch (_) { window.__buffPotionConfig = {}; }
+        try { window.__buffPotionConfig = JSON.parse(localStorage.getItem('pelican_buff_potion_config') || localStorage.getItem('pelican_buff_potions_cfg') || '{}') || {}; } catch (_) { window.__buffPotionConfig = {}; }
       }
       const patch = ${JSON.stringify(cfg)};
       for (const k of Object.keys(patch)) {
@@ -2874,17 +2980,32 @@ function buildClientActionEvalCode(payload) {
           if (qtyEl && pCfg.targetQty !== undefined) qtyEl.value = String(pCfg.targetQty);
         }
       }
-      try { localStorage.setItem('pelican_buff_potions_cfg', JSON.stringify(window.__buffPotionConfig)); } catch(e){}
+      try { localStorage.setItem('pelican_buff_potion_config', JSON.stringify(window.__buffPotionConfig)); } catch(e){}
       if (typeof window.saveBuffPotionConfig === 'function') window.saveBuffPotionConfig();
-      if (typeof window.syncBuffPotionsToGame === 'function') window.syncBuffPotionsToGame();
+      let syncRes = null;
+      if (typeof window.syncBuffPotionsToGame === 'function') syncRes = window.syncBuffPotionsToGame();
       if (typeof window.updatePotionHUD === 'function') window.updatePotionHUD();
       if (typeof window.syncAllHudInputsFromConfig === 'function') window.syncAllHudInputsFromConfig();
-      return { success: true };
+      const synced = syncRes === true || (!!syncRes && typeof syncRes === 'object' && syncRes.success !== false && syncRes.sent !== false && syncRes.synced !== false);
+      if (syncRes && typeof syncRes === 'object') {
+        return Object.assign({ success: true, synced }, syncRes);
+      }
+      return { success: true, synced: syncRes === null ? false : synced };
     })()`;
   } else if (payload.type === 'sync-buff-potions') {
     return `(() => {
-      if (typeof window.syncBuffPotionsToGame === 'function') window.syncBuffPotionsToGame(true);
-      return { success: true };
+      if (typeof window.syncBuffPotionsToGame !== 'function') {
+        return { success: false, synced: false, error: 'syncBuffPotionsToGame not available' };
+      }
+      const syncRes = window.syncBuffPotionsToGame(true);
+      if (syncRes && typeof syncRes === 'object') {
+        const synced = syncRes.success !== false && syncRes.sent !== false && syncRes.synced !== false;
+        return Object.assign({ success: syncRes.success !== false, synced }, syncRes);
+      }
+      if (syncRes === false) {
+        return { success: false, synced: false };
+      }
+      return { success: true, synced: true };
     })()`;
   } else if (payload.type === 'buy-buff-potions') {
     return `(() => {
@@ -11854,8 +11975,28 @@ public class PmFocus {
         autoReviveMax: Math.max(1, Math.min(99, Number(savedInGameAuto.autoReviveMax ?? liveAutoCfg.autoReviveMax ?? 10) || 10)),
         pickupLoot: savedInGameAuto.pickupLoot !== undefined ? !!savedInGameAuto.pickupLoot : (liveAutoCfg.pickupLoot !== false),
         lootWhen: (savedInGameAuto.lootWhen === 'clear' || savedInGameAuto.lootWhen === 'first') ? savedInGameAuto.lootWhen : (liveAutoCfg.lootWhen === 'clear' ? 'clear' : 'first'),
-        flyWing: savedInGameAuto.flyWing !== undefined ? !!savedInGameAuto.flyWing : (liveAutoCfg.flyWing === true)
+        flyWing: savedInGameAuto.flyWing !== undefined ? !!savedInGameAuto.flyWing : (liveAutoCfg.flyWing === true),
+        stayAlert: savedInGameAuto.stayAlert !== undefined ? !!savedInGameAuto.stayAlert : (liveAutoCfg.stayAlert === true)
       };
+      let rawStandSpot = window.__standSpotConfig;
+      if (!rawStandSpot || typeof rawStandSpot !== 'object') {
+        try { rawStandSpot = JSON.parse(localStorage.getItem('pelican_stand_spot_cfg') || '{}') || {}; } catch (e) { rawStandSpot = {}; }
+      }
+      const standSpotConfig = {
+        enabled: !!rawStandSpot.enabled,
+        map: String(rawStandSpot.map || '').replace(/[⭐🌙]/g, '').trim(),
+        tileX: (rawStandSpot.tileX === null || rawStandSpot.tileX === '' || !Number.isFinite(Number(rawStandSpot.tileX))) ? null : Math.round(Number(rawStandSpot.tileX)),
+        tileY: (rawStandSpot.tileY === null || rawStandSpot.tileY === '' || !Number.isFinite(Number(rawStandSpot.tileY))) ? null : Math.round(Number(rawStandSpot.tileY)),
+        toleranceTiles: Math.max(1, Math.min(20, Math.round(Number(rawStandSpot.toleranceTiles) || 2))),
+        returnIfDrifted: rawStandSpot.returnIfDrifted !== false
+      };
+      const rawPos = window.__currentPos;
+      const currentPos = (rawPos && typeof rawPos === 'object') ? {
+        x: Number(rawPos.x) || 0,
+        y: Number(rawPos.y) || 0,
+        tileX: Number.isFinite(Number(rawPos.tileX)) ? Math.round(Number(rawPos.tileX)) : null,
+        tileY: Number.isFinite(Number(rawPos.tileY)) ? Math.round(Number(rawPos.tileY)) : null
+      } : null;
       return {
         state: state,
         botVersion: window.__pelicanBotVersion || null,
@@ -11868,6 +12009,8 @@ public class PmFocus {
           minZenyForWarp: Number(travel.minZenyForWarp) || 0
         },
         inGameAutoConfig: inGameAutoConfig,
+        standSpotConfig: standSpotConfig,
+        currentPos: currentPos,
         unexpectedTownGuardEnabled: window.__unexpectedTownGuardEnabled !== false,
         unexpectedTownWaiting: !!window.__unexpectedTownWaiting,
         unexpectedTownCountdown: document.getElementById('p-unexpected-countdown')?.innerText || '--:--',

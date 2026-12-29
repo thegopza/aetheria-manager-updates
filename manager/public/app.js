@@ -8181,9 +8181,21 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
     autoRevive: false,
     autoReviveMax: 10,
     pickupLoot: true,
-    lootWhen: 'first'
+    lootWhen: 'first',
+    stayAlert: false
   }, clientData?.inGameAutoConfig || {});
   const igPrio = renderWebInGameAutoPriorityHtml(igAuto.targetOrder);
+  const standSpot = Object.assign({
+    enabled: false,
+    map: '',
+    tileX: null,
+    tileY: null,
+    toleranceTiles: 2,
+    returnIfDrifted: true
+  }, clientData?.standSpotConfig || {});
+  const standSpotSummary = (standSpot.tileX !== null && standSpot.tileX !== '' && standSpot.tileY !== null && standSpot.tileY !== '' && Number.isFinite(Number(standSpot.tileX)) && Number.isFinite(Number(standSpot.tileY)))
+    ? (standSpot.map ? `${standSpot.map} (${Math.round(Number(standSpot.tileX))}, ${Math.round(Number(standSpot.tileY))})` : `(${Math.round(Number(standSpot.tileX))}, ${Math.round(Number(standSpot.tileY))})`)
+    : 'ยังไม่ได้ตั้งพิกัด';
   const potionCounts = clientData?.potionCounts || {};
   const planName = clientData?.currentPlanName || '(ยังไม่เลือกแผน)';
 
@@ -8351,8 +8363,43 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
                                 <span>ตีให้หมดก่อน ไม่มีมอนแล้วค่อยเก็บ</span>
                             </label>
                         </div>
+                        <label class="p-check-box" style="color: #67e8f9; margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                            <input type="checkbox" id="p-ingame-stay-alert" ${igAuto.stayAlert ? 'checked' : ''}>
+                            <span><b>ยืนเฝ้า (Stay Alert — ไม่เดินตามมอน/เก็บของ)</b> <small style="color:#94a3b8; display:block;">ยืนอยู่กับที่ ตีและใช้สกิลใส่มอนที่เข้ามาในระยะเท่านั้น เหมาะกับตัวตีไกล</small></span>
+                        </label>
                         <label style="display:none;">
                         </label>
+                    </div>
+
+                    <!-- CARD: FIXED STAND-SPOT (RANGED) -->
+                    <div class="p-card" style="border-color: rgba(34, 211, 238, 0.35); background: rgba(15, 23, 42, 0.7);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; gap: 6px;">
+                            <div style="font-size: 10.5px; font-weight: bold; color: #67e8f9;">📍 จุดยืนเปิดบอท (สำหรับตัวตีไกล)</div>
+                            <button type="button" id="p-btn-capture-stand-spot" ${isCentral ? 'disabled title="แต่ละจอมีพิกัดแยกกัน — กดบันทึกได้ในหน้าต่างของแต่ละจอ"' : 'title="บันทึกแมพและพิกัดปัจจุบันของตัวละครนี้เป็นจุดยืนเปิดบอท"'} style="background: rgba(6, 182, 212, 0.2); color: ${isCentral ? '#64748b' : '#67e8f9'}; border: 1px solid rgba(34, 211, 238, ${isCentral ? '0.2' : '0.45'}); border-radius: 4px; font-size: 9px; font-weight: bold; padding: 2px 6px; cursor: ${isCentral ? 'not-allowed' : 'pointer'};">📍 ใช้พิกัดปัจจุบัน</button>
+                        </div>
+                        <label class="p-check-box" style="color: #f8fafc; margin-bottom: 4px;">
+                            <input type="checkbox" id="p-stand-spot-enabled" ${standSpot.enabled ? 'checked' : ''}>
+                            <span><b>เดินไปพิกัดที่ตั้งไว้ก่อนเปิดบอท</b> <small style="color:#94a3b8; display:block;">ถึงแมพฟาร์มแล้วเดินไปยังจุดยืนที่ตั้งไว้ก่อนเปิด AUTO</small></span>
+                        </label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin: 4px 0;">
+                            <label style="font-size: 9.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 2px;">
+                                <span>พิกัด X</span>
+                                <input type="number" id="p-stand-spot-x" min="0" step="1" placeholder="X" value="${(standSpot.tileX !== null && standSpot.tileX !== '' && Number.isFinite(Number(standSpot.tileX))) ? Math.round(Number(standSpot.tileX)) : ''}" style="width: 100%; background: #0f172a; border: 1px solid #0891b2; color: #fff; text-align: center; border-radius: 4px; font-size: 10.5px; padding: 2px; box-sizing: border-box;">
+                            </label>
+                            <label style="font-size: 9.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 2px;">
+                                <span>พิกัด Y</span>
+                                <input type="number" id="p-stand-spot-y" min="0" step="1" placeholder="Y" value="${(standSpot.tileY !== null && standSpot.tileY !== '' && Number.isFinite(Number(standSpot.tileY))) ? Math.round(Number(standSpot.tileY)) : ''}" style="width: 100%; background: #0f172a; border: 1px solid #0891b2; color: #fff; text-align: center; border-radius: 4px; font-size: 10.5px; padding: 2px; box-sizing: border-box;">
+                            </label>
+                            <label style="font-size: 9.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 2px;">
+                                <span>ระยะคลาดเคลื่อน</span>
+                                <input type="number" id="p-stand-spot-tol" min="1" max="20" step="1" value="${Math.max(1, Math.min(20, Math.round(Number(standSpot.toleranceTiles) || 2)))}" style="width: 100%; background: #0f172a; border: 1px solid #0891b2; color: #fff; text-align: center; border-radius: 4px; font-size: 10.5px; padding: 2px; box-sizing: border-box;">
+                            </label>
+                        </div>
+                        <label class="p-check-box" style="color: #cbd5e1; margin-bottom: 3px;">
+                            <input type="checkbox" id="p-stand-spot-return" ${standSpot.returnIfDrifted !== false ? 'checked' : ''}>
+                            <span>เดินกลับจุดเมื่อหลุดระยะ</span>
+                        </label>
+                        <div style="font-size: 9.5px; color: #94a3b8; margin-top: 2px;">จุดยืนที่ตั้งไว้: <b id="p-stand-spot-summary" style="color: #67e8f9;">${escapeHTML(standSpotSummary)}</b></div>
                     </div>
 
                     <!-- CARD: SECURITY & HUMANIZE -->
@@ -9376,6 +9423,7 @@ async function openWebBotHUD(profileId) {
   bindIgAutoField('#p-ig-auto-quiver', 'autoQuiver');
   bindIgAutoField('#p-ig-auto-revive', 'autoRevive');
   bindIgAutoField('#p-ig-auto-pickup-loot', 'pickupLoot');
+  bindIgAutoField('#p-ingame-stay-alert', 'stayAlert');
 
   const applyIgLootWhenStyle = (val) => {
     const isClear = val === 'clear';
@@ -9491,11 +9539,90 @@ async function openWebBotHUD(profileId) {
         autoRevive: !!hudEl.querySelector('#p-ig-auto-revive')?.checked,
         autoReviveMax: Math.max(1, Math.min(99, parseInt(hudEl.querySelector('#p-ig-auto-revive-max')?.value || '10', 10) || 10)),
         pickupLoot: !!hudEl.querySelector('#p-ig-auto-pickup-loot')?.checked,
-        lootWhen: hudEl.querySelector('#p-ig-auto-loot-when-clear')?.checked ? 'clear' : 'first'
+        lootWhen: hudEl.querySelector('#p-ig-auto-loot-when-clear')?.checked ? 'clear' : 'first',
+        stayAlert: !!hudEl.querySelector('#p-ingame-stay-alert')?.checked
       };
       const r = await sendWebHudAction(profileId, { type: 'update-ingame-auto-config', config: fullCfg });
       if (profileId !== '__central__') {
         showToast(r && r.success !== false ? '⚔️ ซิงก์ตั้งค่าต่อสู้อัตโนมัติเข้าจอเกมแล้ว' : '❌ สั่งงานจอเกมไม่สำเร็จ', r && r.success !== false ? 'success' : 'error');
+      }
+    };
+  }
+
+  // Fixed Stand-Spot listeners (for ranged characters)
+  const formatStandSpotText = (cfg) => {
+    if (!cfg || cfg.tileX === null || cfg.tileX === '' || cfg.tileY === null || cfg.tileY === '' || !Number.isFinite(Number(cfg.tileX)) || !Number.isFinite(Number(cfg.tileY))) {
+      return 'ยังไม่ได้ตั้งพิกัด';
+    }
+    const m = String(cfg.map || '').trim();
+    const tx = Math.round(Number(cfg.tileX));
+    const ty = Math.round(Number(cfg.tileY));
+    return m ? `${m} (${tx}, ${ty})` : `(${tx}, ${ty})`;
+  };
+  const spotEnCb = hudEl.querySelector('#p-stand-spot-enabled');
+  if (spotEnCb) {
+    spotEnCb.onchange = () => {
+      sendWebHudAction(profileId, { type: 'update-stand-spot', config: { enabled: !!spotEnCb.checked } });
+    };
+  }
+  const spotRetCb = hudEl.querySelector('#p-stand-spot-return');
+  if (spotRetCb) {
+    spotRetCb.onchange = () => {
+      sendWebHudAction(profileId, { type: 'update-stand-spot', config: { returnIfDrifted: !!spotRetCb.checked } });
+    };
+  }
+  const spotXInp = hudEl.querySelector('#p-stand-spot-x');
+  if (spotXInp) {
+    spotXInp.onchange = () => {
+      const raw = spotXInp.value.trim();
+      const tileX = raw === '' ? null : (Number.isFinite(Number(raw)) ? Math.round(Number(raw)) : null);
+      sendWebHudAction(profileId, { type: 'update-stand-spot', config: { tileX } });
+    };
+  }
+  const spotYInp = hudEl.querySelector('#p-stand-spot-y');
+  if (spotYInp) {
+    spotYInp.onchange = () => {
+      const raw = spotYInp.value.trim();
+      const tileY = raw === '' ? null : (Number.isFinite(Number(raw)) ? Math.round(Number(raw)) : null);
+      sendWebHudAction(profileId, { type: 'update-stand-spot', config: { tileY } });
+    };
+  }
+  const spotTolInp = hudEl.querySelector('#p-stand-spot-tol');
+  if (spotTolInp) {
+    spotTolInp.onchange = () => {
+      const tol = Math.max(1, Math.min(20, Math.round(Number(spotTolInp.value) || 2)));
+      spotTolInp.value = String(tol);
+      sendWebHudAction(profileId, { type: 'update-stand-spot', config: { toleranceTiles: tol } });
+    };
+  }
+  const unwrapWebHudActionResult = (r) => {
+    if (r && r.result && typeof r.result === 'object') {
+      if (r.result.result && typeof r.result.result === 'object') return r.result.result;
+      return r.result;
+    }
+    return r;
+  };
+  const captureSpotBtn = hudEl.querySelector('#p-btn-capture-stand-spot');
+  if (captureSpotBtn) {
+    captureSpotBtn.onclick = async () => {
+      if (profileId === '__central__') {
+        showToast('⚠️ แต่ละจอมีพิกัดแยกกัน — กดบันทึกได้ในหน้าต่างของแต่ละจอ', 'warning');
+        return;
+      }
+      const r = await sendWebHudAction(profileId, { type: 'capture-stand-spot' });
+      const inner = unwrapWebHudActionResult(r);
+      if (inner && inner.success && inner.config) {
+        const cfg = inner.config;
+        if (spotEnCb) spotEnCb.checked = !!cfg.enabled;
+        if (spotXInp) spotXInp.value = (cfg.tileX !== null && cfg.tileX !== undefined) ? String(cfg.tileX) : '';
+        if (spotYInp) spotYInp.value = (cfg.tileY !== null && cfg.tileY !== undefined) ? String(cfg.tileY) : '';
+        if (spotTolInp && cfg.toleranceTiles !== undefined && cfg.toleranceTiles !== null) spotTolInp.value = String(cfg.toleranceTiles);
+        if (spotRetCb && cfg.returnIfDrifted !== undefined) spotRetCb.checked = !!cfg.returnIfDrifted;
+        const sumEl = hudEl.querySelector('#p-stand-spot-summary');
+        if (sumEl) sumEl.innerText = formatStandSpotText(cfg);
+        showToast(`📍 บันทึกจุดยืน ${formatStandSpotText(cfg)} แล้ว`, 'success');
+      } else {
+        showToast(`❌ ${inner?.reason || inner?.error || r?.error || 'บันทึกพิกัดปัจจุบันไม่สำเร็จ'}`, 'error');
       }
     };
   }
@@ -9580,7 +9707,17 @@ async function openWebBotHUD(profileId) {
   });
 
   const syncPotionBtn = hudEl.querySelector('.p-btn-sync-potion-game');
-  if (syncPotionBtn) syncPotionBtn.onclick = () => sendWebHudAction(profileId, { type: 'sync-buff-potions' });
+  if (syncPotionBtn) {
+    syncPotionBtn.onclick = async () => {
+      const r = await sendWebHudAction(profileId, { type: 'sync-buff-potions' });
+      const inner = unwrapWebHudActionResult(r);
+      if (inner && inner.success !== false && inner.synced !== false) {
+        showToast('🔄 ซิงก์ยาบัพเข้าเกมเรียบร้อยแล้ว', 'success');
+      } else {
+        showToast(`⚠️ ${inner?.reason || inner?.error || r?.error || 'ยังไม่สามารถซิงก์ยาบัพได้ (ห้องเกมยังไม่พร้อมหรือตัวละครยังไม่โหลด)'}`, 'warning');
+      }
+    };
+  }
 
   const buyPotionBtn = hudEl.querySelector('.p-btn-buy-potion-now');
   if (buyPotionBtn) buyPotionBtn.onclick = () => sendWebHudAction(profileId, { type: 'buy-buff-potions' });
@@ -10078,6 +10215,13 @@ function renderWebAutoSellRules(profileId, force) {
           <option value="min" ${r.sellMode === 'min' ? 'selected' : ''}>ทีละ ${Number(r.minQty) || 20} ชิ้น</option>
         </select>
       </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 3px; gap: 4px; font-size: 9.5px; color: #cbd5e1;">
+        <span>เพดาน ≤</span>
+        <span style="display: inline-flex; align-items: center; gap: 3px;">
+          <input type="number" class="ws-max-price" min="0" max="1000000000" step="100" value="${Number(r.maxUnitPrice) > 0 ? Number(r.maxUnitPrice) : ''}" placeholder="ไม่จำกัด" title="ราคาเพดานสูงสุดต่อชิ้น (0 หรือเว้นว่าง = ไม่จำกัด)" style="width: 82px; background: #020617; border: 1px solid rgba(251,191,36,0.45); color: #fbbf24; padding: 1px 4px; border-radius: 3px; font-size: 10px; text-align: right; font-weight: bold;">
+          <span style="font-size: 9px; color: #94a3b8;">Æ/ชิ้น</span>
+        </span>
+      </div>
     </div>`).join('');
 }
 function readWebAutoSellRules(box) {
@@ -10086,6 +10230,7 @@ function readWebAutoSellRules(box) {
     itemName: row.querySelector('.ws-name').value.trim(),
     minQty: Math.max(1, parseInt(row.querySelector('.ws-min').value) || 1),
     sellMode: row.querySelector('.ws-mode').value,
+    maxUnitPrice: Math.max(0, Math.min(1000000000, parseInt(row.querySelector('.ws-max-price')?.value, 10) || 0)),
     enabled: row.querySelector('.ws-en').checked
   }));
 }
@@ -10101,7 +10246,7 @@ function wireWebAutoSell(profileId, hudEl) {
   let typing = null;
   const saveNow = () => saveWebAutoSellRules(profileId, readWebAutoSellRules(box));
   box.addEventListener('input', e => {
-    if (!e.target.matches('.ws-name, .ws-min')) return;
+    if (!e.target.matches('.ws-name, .ws-min, .ws-max-price')) return;
     if (e.target.matches('.ws-min')) {
       const row = e.target.closest('.ws-rule');
       const minOpt = row && row.querySelector('.ws-mode option[value="min"]');
@@ -10111,7 +10256,7 @@ function wireWebAutoSell(profileId, hudEl) {
     typing = setTimeout(saveNow, 700);
   });
   box.addEventListener('change', e => {
-    if (!e.target.matches('.ws-mode, .ws-en, .ws-name, .ws-min')) return;
+    if (!e.target.matches('.ws-mode, .ws-en, .ws-name, .ws-min, .ws-max-price')) return;
     if (e.target.matches('.ws-min')) {
       const row = e.target.closest('.ws-rule');
       const minOpt = row && row.querySelector('.ws-mode option[value="min"]');
@@ -10135,7 +10280,7 @@ function wireWebAutoSell(profileId, hudEl) {
     if (on.includes('addAutoMarketSellRule')) {
       btn.onclick = () => {
         const rules = box.querySelector('.ws-rule') ? readWebAutoSellRules(box) : webAutoSellRules(profileId);
-        rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: '', minQty: 20, sellMode: 'all', enabled: true });
+        rules.push({ id: 'rule_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), itemName: '', minQty: 20, sellMode: 'all', maxUnitPrice: 0, enabled: true });
         saveWebAutoSellRules(profileId, rules);
         renderWebAutoSellRules(profileId, true);
         const names = box.querySelectorAll('.ws-name');
@@ -10290,6 +10435,7 @@ function populateWebHudData(profileId, data) {
     setIgCb('#p-ig-auto-quiver', ig.autoQuiver);
     setIgCb('#p-ig-auto-revive', ig.autoRevive);
     setIgCb('#p-ig-auto-pickup-loot', ig.pickupLoot);
+    setIgCb('#p-ingame-stay-alert', ig.stayAlert);
     const lootWhenRow = hud.querySelector('#p-ig-auto-loot-when-row');
     if (lootWhenRow && ig.pickupLoot !== undefined) {
       lootWhenRow.style.display = ig.pickupLoot ? 'grid' : 'none';
@@ -10332,6 +10478,34 @@ function populateWebHudData(profileId, data) {
         if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(rowsEl, prio.rowsHtml);
         else rowsEl.innerHTML = prio.rowsHtml;
       }
+    }
+  }
+
+  // Fixed Stand-Spot (for ranged characters)
+  if (data.standSpotConfig && typeof data.standSpotConfig === 'object') {
+    const sp = data.standSpotConfig;
+    const spEn = hud.querySelector('#p-stand-spot-enabled');
+    if (spEn && sp.enabled !== undefined && document.activeElement !== spEn) spEn.checked = !!sp.enabled;
+    const spRet = hud.querySelector('#p-stand-spot-return');
+    if (spRet && sp.returnIfDrifted !== undefined && document.activeElement !== spRet) spRet.checked = sp.returnIfDrifted !== false;
+    const spX = hud.querySelector('#p-stand-spot-x');
+    if (spX && !isCtrlBusy(spX)) {
+      spX.value = (sp.tileX !== null && sp.tileX !== '' && Number.isFinite(Number(sp.tileX))) ? String(Math.round(Number(sp.tileX))) : '';
+    }
+    const spY = hud.querySelector('#p-stand-spot-y');
+    if (spY && !isCtrlBusy(spY)) {
+      spY.value = (sp.tileY !== null && sp.tileY !== '' && Number.isFinite(Number(sp.tileY))) ? String(Math.round(Number(sp.tileY))) : '';
+    }
+    const spTol = hud.querySelector('#p-stand-spot-tol');
+    if (spTol && !isCtrlBusy(spTol) && sp.toleranceTiles !== undefined) {
+      spTol.value = String(Math.max(1, Math.min(20, Math.round(Number(sp.toleranceTiles) || 2))));
+    }
+    const spSum = hud.querySelector('#p-stand-spot-summary');
+    if (spSum) {
+      const hasXY = sp.tileX !== null && sp.tileX !== '' && sp.tileY !== null && sp.tileY !== '' && Number.isFinite(Number(sp.tileX)) && Number.isFinite(Number(sp.tileY));
+      spSum.innerText = hasXY
+        ? (sp.map ? `${sp.map} (${Math.round(Number(sp.tileX))}, ${Math.round(Number(sp.tileY))})` : `(${Math.round(Number(sp.tileX))}, ${Math.round(Number(sp.tileY))})`)
+        : 'ยังไม่ได้ตั้งพิกัด';
     }
   }
 

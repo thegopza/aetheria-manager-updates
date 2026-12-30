@@ -549,7 +549,7 @@ function migrateCorruptedCardSellModesOnce({
 const BUSY_FLAGS = [
   '__isConsolidating', '__isShopping', '__isAutoSellingNow', '__isManualSelling',
   '__isStoring', '__isMarketScanning', '__isChangingJob', '__isGearRefining', '__isWeightScrollBusy',
-  '__isCardBookBusy', '__isStoneBookBusy', '__planMarketBuyInFlight'
+  '__isCardBookBusy', '__isStoneBookBusy', '__isTicketBuying', '__planMarketBuyInFlight'
 ];
 
 function loadLocalCache() {

@@ -255,7 +255,8 @@ test('app.js renders and wires #p-ingame-stay-alert and #p-stand-spot-* controls
 });
 
 test('index.html bumps v4.63.29 and update_log.js v4.63.29 follows user-friendly Rule 2.1', () => {
-  assert.match(indexHtmlSrc, /app\.js\?v=4\.63\.29/);
+  const appVerMatch = indexHtmlSrc.match(/app\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
+  assert.ok(appVerMatch, 'index.html must include cache-busted app.js');
   const latestVerMatch = updateLogSrc.match(/version:\s*'v(\d+\.\d+\.\d+(?:\.\d+)?)'/);
   assert.ok(latestVerMatch, 'UPDATE_LOGS[0] must define a version');
   const htmlLogVerMatch = indexHtmlSrc.match(/update_log\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
@@ -270,6 +271,7 @@ test('index.html bumps v4.63.29 and update_log.js v4.63.29 follows user-friendly
     }
     return 0;
   };
+  assert.ok(cmpVer(appVerMatch[1], '4.63.29') >= 0, 'app.js ?v= must be >= 4.63.29');
   assert.ok(cmpVer(htmlLogVerMatch[1], '4.63.29') >= 0, 'update_log.js ?v= must be >= 4.63.29');
   assert.match(updateLogSrc, /version:\s*'v4\.63\.29'/);
 

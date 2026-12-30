@@ -7219,6 +7219,9 @@ function switchMainTab(tabName) {
   if (tabName === "zeny") {
     updateZenyConsolidationView();
     pollConsolidationStatus();
+    if (window.AetherTicketUI && typeof window.AetherTicketUI.onTabShown === "function") {
+      window.AetherTicketUI.onTabShown();
+    }
   } else if (tabName === "market") {
     if (window.MarketOverview && typeof window.MarketOverview.onTabShown === "function") {
       window.MarketOverview.onTabShown();
@@ -8858,6 +8861,42 @@ function getGitHubHudTemplate(profileId, clientData, profile) {
                         <button type="button" class="p-btn" id="p-btn-store-now" style="background: #0369a1; color: #fff; font-weight: bold;">📦 ฝากเข้าคลังตอนนี้ (ต้องอยู่ในเมืองหลวง)</button>
                     </div>
 
+                    ${!isCentral ? `
+                    <!-- Auto-Buy Aether Ticket 100M Compact Card -->
+                    <div class="p-card" id="p-at-card" style="border-color: rgba(245, 158, 11, 0.45); background: rgba(45, 28, 8, 0.36); padding: 6px; margin-top: 5px; display: flex; flex-direction: column; gap: 4px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; border-bottom: 1px solid rgba(251, 191, 36, 0.25); padding-bottom: 3px;">
+                            <span style="font-size: 10px; font-weight: bold; color: #fde68a;">🎫 ซื้อ Aether Ticket 100M อัตโนมัติ</span>
+                            <span id="p-at-ticket-count" style="font-size: 9px; font-weight: 700; color: #fcd34d; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 99px; padding: 1px 6px;">🎫 ${Math.max(0, Number(clientData?.ticketCount) || 0)} ใบ</span>
+                        </div>
+                        <label class="p-check-box" style="color: #fef3c7; font-size: 9.5px; margin: 0;">
+                            <input type="checkbox" id="p-at-enabled" ${clientData?.aetherTicketConfig?.enabled ? 'checked' : ''}>
+                            <span>เปิดใช้ซื้อ Aether Ticket 100M สำหรับจอนี้</span>
+                        </label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px;">
+                            <label style="display: flex; flex-direction: column; gap: 2px; font-size: 9px; color: #cbd5e1;">
+                                <span>ซื้อเมื่อเงินถึง (M)</span>
+                                <input type="number" id="p-at-trigger" min="100" max="2000" step="10" placeholder="ค่ากลาง" value="" style="background: #0b1329; border: 1px solid rgba(251, 191, 36, 0.45); color: #fde047; border-radius: 4px; font-size: 10px; padding: 2px 5px; text-align: right;">
+                            </label>
+                            <label style="display: flex; flex-direction: column; gap: 2px; font-size: 9px; color: #cbd5e1;">
+                                <span>เหลือเงินติดตัว (M)</span>
+                                <input type="number" id="p-at-keep" min="0" max="1900" step="5" placeholder="ค่ากลาง" value="" style="background: #0b1329; border: 1px solid rgba(251, 191, 36, 0.45); color: #fde047; border-radius: 4px; font-size: 10px; padding: 2px 5px; text-align: right;">
+                            </label>
+                        </div>
+                        <label class="p-check-box" style="color: #cbd5e1; font-size: 9px; margin: 0;">
+                            <input type="checkbox" id="p-at-autotrip" ${clientData?.aetherTicketConfig?.autoTrip !== false ? 'checked' : ''}>
+                            <span>กลับเมืองซื้อทันทีเมื่อเงินถึง</span>
+                        </label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px;">
+                            <button type="button" class="p-btn" id="p-at-save" style="background: #d97706; color: #fff; font-size: 10px; font-weight: bold; padding: 4px;">💾 บันทึก</button>
+                            <button type="button" class="p-btn" id="p-at-buy-now" style="background: #b45309; color: #fef3c7; font-size: 10px; font-weight: bold; padding: 4px; border: 1px solid rgba(251, 191, 36, 0.5);">🎫 ซื้อทันที</button>
+                        </div>
+                    </div>
+                    ` : `
+                    <div class="p-card" style="border-color: rgba(245, 158, 11, 0.3); background: rgba(45, 28, 8, 0.25); padding: 5px 6px; margin-top: 5px; font-size: 9px; color: #fde68a;">
+                        🎫 การตั้งค่าซื้อ Aether Ticket 100M แบบรวมทุกจออยู่ที่แท็บ <b>💰 ระบบรวมเงิน</b>
+                    </div>
+                    `}
+
                     <button class="p-btn" id="p-btn-test-sell-only" style="background: #ca8a04; color: #fff; font-weight: bold; margin-top: 2px;">🧺 ทดสอบขายของในร้านค้า (Sell Test)</button>
                 </div>
 
@@ -9721,6 +9760,112 @@ async function openWebBotHUD(profileId) {
 
   const buyPotionBtn = hudEl.querySelector('.p-btn-buy-potion-now');
   if (buyPotionBtn) buyPotionBtn.onclick = () => sendWebHudAction(profileId, { type: 'buy-buff-potions' });
+
+  // Auto-Buy Aether Ticket 100M compact controls (per-profile, synced via /api/aether-ticket)
+  if (!isCentral) {
+    const atCard = hudEl.querySelector('#p-at-card');
+    if (atCard) {
+      const atCountEl = hudEl.querySelector('#p-at-ticket-count');
+      const atEnabledEl = hudEl.querySelector('#p-at-enabled');
+      const atTriggerEl = hudEl.querySelector('#p-at-trigger');
+      const atKeepEl = hudEl.querySelector('#p-at-keep');
+      const atTripEl = hudEl.querySelector('#p-at-autotrip');
+      const atSaveBtn = hudEl.querySelector('#p-at-save');
+      const atBuyBtn = hudEl.querySelector('#p-at-buy-now');
+
+      const syncWebHudAetherTicket = async () => {
+        try {
+          const resp = await fetch(`${API_BASE}/api/aether-ticket`);
+          const json = await resp.json();
+          if (!resp.ok || !json || json.success === false) return;
+          const c = (json.clients || []).find(item => item.profileId === profileId);
+          if (!c) return;
+          const tc = Math.max(0, Number(c.ticketCount) || 0);
+          if (atCountEl) atCountEl.textContent = `🎫 ${tc.toLocaleString('en-US')} ใบ`;
+          const busy = Boolean(document.activeElement && atCard.contains(document.activeElement));
+          if (!busy) {
+            if (atEnabledEl) atEnabledEl.checked = !!c.enabled;
+            if (atTriggerEl) {
+              atTriggerEl.placeholder = String(json.settings?.triggerMillion ?? 150);
+              atTriggerEl.value = (c.triggerMillion !== null && c.triggerMillion !== undefined) ? String(c.triggerMillion) : '';
+            }
+            if (atKeepEl) {
+              atKeepEl.placeholder = String(json.settings?.keepMillion ?? 10);
+              atKeepEl.value = (c.keepMillion !== null && c.keepMillion !== undefined) ? String(c.keepMillion) : '';
+            }
+            if (atTripEl) {
+              atTripEl.checked = (c.autoTrip !== null && c.autoTrip !== undefined) ? !!c.autoTrip : (json.settings?.autoTrip !== false);
+            }
+          }
+          if (atBuyBtn) {
+            atBuyBtn.disabled = !c.online || !!c.jailed || (Number(c.zeny) || 0) < 100000000 || !!c.isTicketBuying;
+          }
+        } catch (e) {}
+      };
+      if (activeWebHuds[profileId]) {
+        activeWebHuds[profileId].syncAetherTicket = syncWebHudAetherTicket;
+      }
+      syncWebHudAetherTicket();
+
+      if (atSaveBtn) {
+        atSaveBtn.onclick = async () => {
+          const rawTrig = atTriggerEl ? atTriggerEl.value.trim() : '';
+          const rawKeep = atKeepEl ? atKeepEl.value.trim() : '';
+          const payload = {
+            profileId,
+            enabled: atEnabledEl ? !!atEnabledEl.checked : false,
+            autoTrip: atTripEl ? !!atTripEl.checked : true,
+            triggerMillion: rawTrig === '' ? null : Math.max(100, Math.min(2000, Math.round(Number(rawTrig) || 100))),
+            keepMillion: rawKeep === '' ? null : Math.max(0, Math.min(1900, Math.round(Number(rawKeep) || 0)))
+          };
+          try {
+            const resp = await fetch(`${API_BASE}/api/aether-ticket/toggle`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const json = await resp.json().catch(() => ({}));
+            if (!resp.ok || json.success === false) {
+              showToast(`❌ บันทึก Aether Ticket ไม่สำเร็จ: ${json.error || ('HTTP ' + resp.status)}`, 'error');
+              return;
+            }
+            showToast('💾 บันทึกการตั้งค่า Aether Ticket 100M แล้ว', 'success');
+            if (atTriggerEl && payload.triggerMillion !== null) atTriggerEl.value = String(payload.triggerMillion);
+            if (atKeepEl && payload.keepMillion !== null) atKeepEl.value = String(payload.keepMillion);
+            syncWebHudAetherTicket();
+            if (window.AetherTicketUI && typeof window.AetherTicketUI.refresh === 'function') window.AetherTicketUI.refresh();
+          } catch (e) {
+            showToast(`❌ บันทึก Aether Ticket ไม่สำเร็จ: ${e.message}`, 'error');
+          }
+        };
+      }
+
+      if (atBuyBtn) {
+        atBuyBtn.onclick = async () => {
+          atBuyBtn.disabled = true;
+          try {
+            const resp = await fetch(`${API_BASE}/api/aether-ticket/buy-now`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ profileId })
+            });
+            const json = await resp.json().catch(() => ({}));
+            if (!resp.ok || json.success === false) {
+              showToast(`❌ สั่งซื้อ Aether Ticket ไม่สำเร็จ: ${json.error || ('HTTP ' + resp.status)}`, 'error');
+              return;
+            }
+            showToast('🎫 ส่งคำสั่งซื้อ Aether Ticket 100M ทันทีแล้ว', 'success');
+            syncWebHudAetherTicket();
+            if (window.AetherTicketUI && typeof window.AetherTicketUI.refresh === 'function') window.AetherTicketUI.refresh();
+          } catch (e) {
+            showToast(`❌ สั่งซื้อ Aether Ticket ไม่สำเร็จ: ${e.message}`, 'error');
+          } finally {
+            syncWebHudAetherTicket();
+          }
+        };
+      }
+    }
+  }
 
   // Sell & Stat Filter State & Listeners (each control sends ONLY the property that changed!)
   let currentStatsFilter = Object.assign({
@@ -10646,6 +10791,23 @@ function populateWebHudData(profileId, data) {
     const el = hud.querySelector(id);
     if (el && document.activeElement !== el) el.checked = v;
   });
+
+  // Aether Ticket 100M live ticket count & buy button state
+  if (data.ticketCount !== undefined) {
+    const atCnt = hud.querySelector('#p-at-ticket-count');
+    const tc = Math.max(0, Number(data.ticketCount) || 0);
+    if (atCnt) atCnt.textContent = `🎫 ${tc.toLocaleString('en-US')} ใบ`;
+  }
+  const atBuyBtn = hud.querySelector('#p-at-buy-now');
+  if (atBuyBtn) {
+    const mapStr = String(data.map || data.state?.map || '');
+    const isJailedMap = !/คุกใต้ดิน/i.test(mapStr) && /คุก|jail|prison/i.test(mapStr);
+    if (isJailedMap || data.isTicketBuying) {
+      atBuyBtn.disabled = true;
+    } else if (typeof data.state?.zeny === 'number') {
+      atBuyBtn.disabled = data.state.zeny < 100000000;
+    }
+  }
 
   // Stat Filter sync
   const activeHud = activeWebHuds[profileId];

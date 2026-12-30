@@ -262,7 +262,8 @@ test('UI wiring, index.html cache-bust, and update_log.js Rule 2.1 compliance', 
 
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   assert.match(indexHtml, /inventory_market\.js\?v=4\.63\.29/);
-  assert.match(indexHtml, /app\.js\?v=4\.63\.29/);
+  const appVerMatch = indexHtml.match(/app\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
+  assert.ok(appVerMatch, 'index.html must include cache-busted app.js');
   const updateLog = fs.readFileSync(path.join(__dirname, '..', 'public', 'update_log.js'), 'utf8');
   const latestVerMatch = updateLog.match(/version:\s*'v(\d+\.\d+\.\d+(?:\.\d+)?)'/);
   assert.ok(latestVerMatch, 'UPDATE_LOGS[0] must define a version');
@@ -278,6 +279,7 @@ test('UI wiring, index.html cache-bust, and update_log.js Rule 2.1 compliance', 
     }
     return 0;
   };
+  assert.ok(cmpVer(appVerMatch[1], '4.63.29') >= 0, 'app.js ?v= must be >= 4.63.29');
   assert.ok(cmpVer(htmlLogVerMatch[1], '4.63.29') >= 0, 'update_log.js ?v= must be >= 4.63.29');
 
   const vStart = updateLog.indexOf("version: 'v4.63.29'");

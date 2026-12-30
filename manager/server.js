@@ -91,6 +91,7 @@ const { createGuildService } = require("./guild_api");
 const { createCardMarketService } = require("./card_market_api");
 const { createCardBookService } = require("./card_book_api");
 const { createStoneBookService } = require("./stone_book_api");
+const { createAetherTicketService } = require("./aether_ticket_api");
 const { createMarketSniperService } = require("./market_sniper_api");
 const { createTowerCarryService } = require("./tower_carry");
 const { createBotAutoUpdater } = require("./bot_auto_update");
@@ -2090,6 +2091,9 @@ const LIVE_STATE_EVAL = `(() => {
     }
     s.grossZenyGained = (typeof window.__grossZenyGained === 'number' && Number.isFinite(window.__grossZenyGained)) ? window.__grossZenyGained : null;
     s.consolidationReceiverMode = Boolean(window.__consolidationReceiverMode || window.__isConsolidating);
+    s.ticketCount = (typeof window.getBagItemCount === 'function') ? (Number(window.getBagItemCount(97021)) || 0) : 0;
+    s.isTicketBuying = !!window.__isTicketBuying;
+    s.aetherTicketConfig = (typeof window.getAetherTicketConfig === 'function') ? window.getAetherTicketConfig() : null;
   } catch (e) {}
   return s;
 })()`;
@@ -6576,6 +6580,16 @@ const stoneBookService = createStoneBookService({
 });
 stoneBookService.start();
 
+// Auto-Buy Aether Ticket 100M (manager/aether_ticket_api.js)
+const aetherTicketService = createAetherTicketService({
+  loadProfiles,
+  evalProfilePort,
+  queryProfileState: async (p) => (p && p.debugPort) ? await queryClientState(p.debugPort) : null,
+  isBusy: () => botAutoUpdater.isBusy() || consolidationState.running || Boolean(typeof fleetZenyService !== 'undefined' && fleetZenyService && fleetZenyService.getState()?.running),
+  configFile: path.join(__dirname, "data", "aether_ticket_config.json")
+});
+aetherTicketService.start();
+
 // Centralized Market Misprice Sniper & Auto-Flip Engine (manager/market_sniper_api.js)
 const marketSniperService = createMarketSniperService({
   loadProfiles,
@@ -9085,6 +9099,8 @@ const server = http.createServer(async (req, res) => {
   if (await cardBookService.handleRoute(req, res, pathname, sendJSON)) return;
   // Auto Stone Book Buyer & Depositor — see stone_book_api.js
   if (await stoneBookService.handleRoute(req, res, pathname, sendJSON)) return;
+  // Auto-Buy Aether Ticket 100M — see aether_ticket_api.js
+  if (await aetherTicketService.handleRoute(req, res, pathname, sendJSON)) return;
   // Centralized Market Misprice Sniper & Auto-Flip — see market_sniper_api.js
   if (await marketSniperService.handleRoute(req, res, pathname, sendJSON)) return;
   // Endless Tower 100-Floor Carry System — see tower_carry.js
@@ -12003,6 +12019,21 @@ public class PmFocus {
         toleranceTiles: Math.max(1, Math.min(20, Math.round(Number(rawStandSpot.toleranceTiles) || 2))),
         returnIfDrifted: rawStandSpot.returnIfDrifted !== false
       };
+      let rawTicketCfg = (typeof window.getAetherTicketConfig === 'function') ? window.getAetherTicketConfig() : window.__aetherTicketConfig;
+      if (!rawTicketCfg || typeof rawTicketCfg !== 'object') {
+        try {
+          const pid = window.__pmProfileId ? String(window.__pmProfileId).trim() : '';
+          rawTicketCfg = JSON.parse((pid && localStorage.getItem('pelican_' + pid + '__aether_ticket_cfg')) || localStorage.getItem('pelican_aether_ticket_cfg') || '{}') || {};
+        } catch (e) { rawTicketCfg = {}; }
+      }
+      const aetherTicketConfig = {
+        enabled: !!rawTicketCfg.enabled,
+        triggerMillion: (rawTicketCfg.triggerMillion !== null && rawTicketCfg.triggerMillion !== undefined && rawTicketCfg.triggerMillion !== '' && Number.isFinite(Number(rawTicketCfg.triggerMillion))) ? Math.max(100, Math.min(2000, Math.round(Number(rawTicketCfg.triggerMillion)))) : 150,
+        keepMillion: (rawTicketCfg.keepMillion !== null && rawTicketCfg.keepMillion !== undefined && rawTicketCfg.keepMillion !== '' && Number.isFinite(Number(rawTicketCfg.keepMillion))) ? Math.max(0, Math.min(1900, Math.round(Number(rawTicketCfg.keepMillion)))) : 10,
+        autoTrip: rawTicketCfg.autoTrip !== false
+      };
+      const ticketCount = bagCount(97021);
+      const isTicketBuying = !!window.__isTicketBuying;
       const rawPos = window.__currentPos;
       const currentPos = (rawPos && typeof rawPos === 'object') ? {
         x: Number(rawPos.x) || 0,
@@ -12023,6 +12054,9 @@ public class PmFocus {
         },
         inGameAutoConfig: inGameAutoConfig,
         standSpotConfig: standSpotConfig,
+        aetherTicketConfig: aetherTicketConfig,
+        ticketCount: ticketCount,
+        isTicketBuying: isTicketBuying,
         currentPos: currentPos,
         unexpectedTownGuardEnabled: window.__unexpectedTownGuardEnabled !== false,
         unexpectedTownWaiting: !!window.__unexpectedTownWaiting,

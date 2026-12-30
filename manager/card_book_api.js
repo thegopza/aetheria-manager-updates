@@ -142,6 +142,7 @@ const BUSY_FLAGS = [
   '__planMarketBuyInFlight',
   '__isCardBookBusy',
   '__isStoneBookBusy',
+  '__isTicketBuying',
   '__towerCarryActive'
 ];
 

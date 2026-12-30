@@ -39,6 +39,7 @@ const CLIENT_PROBE_JS = `(() => {
   if (window.__isStoring) busy.push('กำลังฝากของเข้าคลัง');
   if (window.__planMarketBuyInFlight) busy.push('กำลังซื้อของในตลาดตามแผน');
   if (window.__isCardBookBusy) busy.push('กำลังซื้อ/ยัดการ์ดเข้าสมุดสะสม');
+  if (window.__isStoneBookBusy) busy.push('กำลังซื้อ/ยัดศิลาเข้าสมุดสะสม');
   if (window.__isManualSelling || window.__isAutoSellingNow) busy.push('กำลังขายของ');
   if (window.__isMarketScanning) busy.push('กำลังสแกนตลาด');
   if (document.querySelector('.human-check')) busy.push('กำลังรอตอบเช็คผู้เล่น (Human Check)');

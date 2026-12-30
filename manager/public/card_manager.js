@@ -9,6 +9,39 @@
   const STORAGE_CB_ONLINE_ONLY_KEY = 'pelican_cb_online_only';
   const CB_PRICE_PRESETS = [0.5, 1, 2, 5, 10];
 
+  // Canonical stat groups (shared contract with StoneBookUI & backend)
+  const CANONICAL_PRIMARY_STATS = [
+    { id: 'ATK', label: 'ATK' },
+    { id: 'MATK', label: 'MATK' },
+    { id: 'CRI', label: 'CRIT' },
+    { id: 'HP', label: 'Max HP' },
+    { id: 'DEF', label: 'DEF' },
+    { id: 'MDEF', label: 'MDEF' },
+    { id: 'HIT', label: 'HIT' },
+    { id: 'FLEE', label: 'FLEE' },
+    { id: 'SP', label: 'Max SP' },
+    { id: 'ASPD', label: 'ASPD' }
+  ];
+  const CANONICAL_SECONDARY_STATS = [
+    { id: 'STR', label: 'STR' },
+    { id: 'AGI', label: 'AGI' },
+    { id: 'VIT', label: 'VIT' },
+    { id: 'INT', label: 'INT' },
+    { id: 'DEX', label: 'DEX' },
+    { id: 'LUK', label: 'LUK' },
+    { id: 'DMG_RED', label: 'ลดดาเมจ/บล็อก' },
+    { id: 'VS_BOSS', label: 'ตีบอส/ขนาด' },
+    { id: 'HEAL', label: 'ฮีล/ยา %' }
+  ];
+  const CANONICAL_STAT_ID_SET = new Set([
+    ...CANONICAL_PRIMARY_STATS.map(s => s.id),
+    ...CANONICAL_SECONDARY_STATS.map(s => s.id)
+  ]);
+  const CB_STAT_LABEL_MAP = new Map([
+    ...CANONICAL_PRIMARY_STATS.map(s => [s.id, s.label]),
+    ...CANONICAL_SECONDARY_STATS.map(s => [s.id, s.label])
+  ]);
+
   const CARD_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="4" y="3" width="13" height="18" rx="2.5" fill="rgba(251,191,36,0.14)"/>' +
@@ -139,11 +172,11 @@
   let minMonsterLv = null;
   let maxMonsterLv = null;
 
-  // Active drawer tab ('market' | 'book')
+  // Active drawer tab ('market' | 'book' | 'stone-book')
   function loadSavedActiveTab() {
     try {
       const v = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY);
-      if (v === 'book' || v === 'market') return v;
+      if (v === 'book' || v === 'market' || v === 'stone-book') return v;
     } catch (_) {}
     return 'market';
   }
@@ -162,12 +195,17 @@
   let cbHistoryCollapsed = false;
   let cbSettingsDirty = false;
   let cbSavingSettings = false;
+  let cbPendingSave = false;
   let cbScanningAll = false;
   const cbScanningIds = new Set();
   const cbRunningIds = new Set();
   const cbExpandedIds = new Set();
+  const cbFilterEditorOpenIds = new Set();
+  const cbProfileFilterDrafts = new Map();
   let cbPollTimer = null;
   let cbLastSaveText = '';
+  let cbDraftFilterMode = 'all';
+  let cbDraftSelectedStats = [];
   let cbState = {
     loaded: false,
     settings: {
@@ -176,7 +214,9 @@
       reserveZeny: 200000,
       buyCooldownSec: 20,
       depositExistingInBag: true,
-      includeNightAlbum: true
+      includeNightAlbum: true,
+      filterMode: 'all',
+      selectedStats: []
     },
     summary: {
       enabledCount: 0,
@@ -186,6 +226,7 @@
       totalSpent: 0,
       totalCatalogCards: 0
     },
+    statGroups: [],
     profiles: [],
     history: []
   };
@@ -487,13 +528,17 @@
         <button class="cd-close" id="cd-close" type="button" aria-label="ปิด">✕</button>
       </header>
 
-      <nav class="cd-mode-switcher" id="cd-mode-switcher" role="tablist" aria-label="โหมดจัดการการ์ด">
-        <button type="button" class="cd-mode-tab${activeTab === 'market' ? ' on' : ''}" id="cd-mode-market" data-cd-tab="market" role="tab" aria-selected="${activeTab === 'market' ? 'true' : 'false'}">
-          <span>🃏 ราคา &amp; ฟาร์มการ์ด</span>
+      <nav class="cd-mode-switcher" id="cd-mode-switcher" role="tablist" aria-label="โหมดจัดการการ์ดและศิลา">
+        <button type="button" class="cd-mode-tab${activeTab === 'market' ? ' on' : ''}" id="cd-mode-market" data-cd-tab="market" data-mode="market" role="tab" aria-selected="${activeTab === 'market' ? 'true' : 'false'}">
+          <span>🃏 ราคา &amp; ฟาร์ม</span>
         </button>
-        <button type="button" class="cd-mode-tab${activeTab === 'book' ? ' on' : ''}" id="cd-mode-book" data-cd-tab="book" role="tab" aria-selected="${activeTab === 'book' ? 'true' : 'false'}">
+        <button type="button" class="cd-mode-tab${activeTab === 'book' ? ' on' : ''}" id="cd-mode-book" data-cd-tab="book" data-mode="book" role="tab" aria-selected="${activeTab === 'book' ? 'true' : 'false'}">
           <span>📖 ซื้อการ์ดยัดสมุด</span>
           <span class="cd-mode-badge" id="cd-mode-book-badge"></span>
+        </button>
+        <button type="button" class="cd-mode-tab${activeTab === 'stone-book' ? ' on' : ''}" id="cd-mode-stone-book" data-cd-tab="stone-book" data-mode="stone-book" role="tab" aria-selected="${activeTab === 'stone-book' ? 'true' : 'false'}">
+          <span>🪨 ซื้อศิลายัดสมุด</span>
+          <span class="cd-mode-badge" id="cd-stone-book-active-badge"></span>
         </button>
       </nav>
 
@@ -619,6 +664,24 @@
             </label>
           </div>
 
+          <div class="cb-filter-box" id="cb-filter-box">
+            <div class="cb-filter-head">
+              <span class="cb-field-lbl">🎯 โหมดเลือกการ์ดเข้าสมุด</span>
+              <div class="cb-seg-group" id="cb-filter-mode-group" role="group" aria-label="โหมดเลือกการ์ดเข้าสมุด">
+                <button type="button" class="cb-seg-btn on" data-cb-filter-mode="all">ยัดหมดทุกใบ</button>
+                <button type="button" class="cb-seg-btn" data-cb-filter-mode="stats">เลือกเฉพาะ Stat</button>
+              </div>
+            </div>
+            <div class="cb-stat-filter-wrap" id="cb-stat-filter-wrap" hidden>
+              <div class="cb-stat-filter-bar">
+                <span class="cb-stat-selected-txt" id="cb-stat-selected-txt">เลือกแล้ว 0 Stat</span>
+                <button type="button" class="cb-link-clear" id="cb-clear-stats-btn">ล้างที่เลือก</button>
+              </div>
+              <div id="cb-stat-chips-host"></div>
+              <div class="cb-stat-warn" id="cb-stat-warn" hidden>⚠️ กรุณาเลือก Stat อย่างน้อย 1 อย่าง (หากไม่เลือก บอทจะไม่ซื้อ/ไม่ยัดการ์ด)</div>
+            </div>
+          </div>
+
           <div class="cb-toggles-row">
             <label class="cb-check-pill">
               <input type="checkbox" id="cb-deposit-bag" checked>
@@ -657,6 +720,8 @@
           <div class="cb-history-list" id="cb-history-list"></div>
         </section>
       </div>
+
+      <div class="cd-stone-book-pane" id="cd-stone-book-pane" hidden></div>
     `;
 
     const farmPanel = document.createElement('section');
@@ -999,11 +1064,27 @@
       }
       applyActiveTabUI();
       if (activeTab === 'book') {
+        if (window.StoneBookUI && typeof window.StoneBookUI.onDeactivate === 'function') {
+          window.StoneBookUI.onDeactivate();
+        }
         fetchCardBookData(false);
         startCardBookPoll();
         // Keep market data warm for badge without blocking
         fetchCardsData(true);
+      } else if (activeTab === 'stone-book') {
+        stopCardBookPoll();
+        if (window.StoneBookUI && typeof window.StoneBookUI.onDrawerOpen === 'function') {
+          window.StoneBookUI.onDrawerOpen();
+        }
+        if (window.StoneBookUI && typeof window.StoneBookUI.onActivate === 'function') {
+          window.StoneBookUI.onActivate();
+        }
+        fetchCardsData(true);
+        fetchCardBookData(true);
       } else {
+        if (window.StoneBookUI && typeof window.StoneBookUI.onDeactivate === 'function') {
+          window.StoneBookUI.onDeactivate();
+        }
         fetchCardsData().then(() => {
           if (!scannedOnFirstOpen) {
             scannedOnFirstOpen = true;
@@ -1015,6 +1096,9 @@
           }
         });
         fetchCardBookData(true);
+      }
+      if (activeTab !== 'stone-book' && window.StoneBookUI && typeof window.StoneBookUI.onDrawerOpen === 'function') {
+        window.StoneBookUI.onDrawerOpen();
       }
       if (!pollTimer) {
         pollTimer = setInterval(() => {
@@ -1033,6 +1117,9 @@
         pollTimer = null;
       }
       stopCardBookPoll();
+      if (window.StoneBookUI && typeof window.StoneBookUI.onDrawerClose === 'function') {
+        window.StoneBookUI.onDrawerClose();
+      }
     }
   }
 
@@ -1273,21 +1360,45 @@
       }
     }
 
+    updateFloatingTabBadge(farmingClients.length, listedCards);
+  }
+
+  function updateFloatingTabBadge(farmCountOverride, listedCountOverride) {
     const badge = document.getElementById('cd-tab-badge');
-    if (badge) {
-      if (farmingClients.length > 0) {
-        badge.className = 'cd-tab-badge has-farm';
-        badge.textContent = `${farmingClients.length}`;
-        badge.title = `กำลังฟาร์มแมพการ์ด ${farmingClients.length} จอ`;
-      } else if (listedCards > 0) {
-        badge.className = 'cd-tab-badge';
-        badge.textContent = `${listedCards}`;
-        badge.title = `มีการ์ดวางขายในตลาด ${listedCards} ชนิด`;
-      } else {
-        badge.className = 'cd-tab-badge';
-        badge.textContent = '';
-      }
+    if (!badge) return;
+    const farmingCount = farmCountOverride != null
+      ? farmCountOverride
+      : state.clients.filter(c => String(c.overrideFarmMap || '').trim()).length;
+    const listedCards = listedCountOverride != null
+      ? listedCountOverride
+      : state.cards.filter(c => c.market && Number(c.market.lowestPrice) > 0).length;
+    const cbEnabled = Number((cbState.summary || {}).enabledCount) || 0;
+    const sbSum = window.StoneBookUI && typeof window.StoneBookUI.getBadgeSummary === 'function'
+      ? window.StoneBookUI.getBadgeSummary()
+      : { enabledCount: 0, readyCount: 0 };
+    const sbEnabled = Number(sbSum.enabledCount) || 0;
+    const totalBookEnabled = cbEnabled + sbEnabled;
+
+    const tipParts = [];
+    if (farmingCount > 0) tipParts.push(`ฟาร์มแมพการ์ด ${farmingCount} จอ`);
+    if (cbEnabled > 0) tipParts.push(`ซื้อการ์ดยัดสมุด ${cbEnabled} จอ`);
+    if (sbEnabled > 0) tipParts.push(`ซื้อศิลายัดสมุด ${sbEnabled} จอ`);
+    if (listedCards > 0) tipParts.push(`การ์ดวางขาย ${listedCards} ชนิด`);
+
+    if (farmingCount > 0) {
+      badge.className = 'cd-tab-badge has-farm';
+      badge.textContent = `${farmingCount}`;
+    } else if (totalBookEnabled > 0) {
+      badge.className = 'cd-tab-badge has-book';
+      badge.textContent = `${totalBookEnabled}`;
+    } else if (listedCards > 0) {
+      badge.className = 'cd-tab-badge';
+      badge.textContent = `${listedCards}`;
+    } else {
+      badge.className = 'cd-tab-badge';
+      badge.textContent = '';
     }
+    badge.title = tipParts.join(' · ');
   }
 
   function renderList(force = true) {
@@ -1994,49 +2105,219 @@
     return String(bonus);
   }
 
+  function normalizeCbFilterMode(v, allowNull = false) {
+    if (v === 'all' || v === 'stats') return v;
+    return allowNull ? null : 'all';
+  }
+
+  function normalizeCbStatList(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+      const id = String(raw || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  }
+
+  function getCbStatLabel(id) {
+    return CB_STAT_LABEL_MAP.get(id) || id;
+  }
+
+  function buildCbStatGroupCatalog() {
+    const serverMeta = new Map();
+    const extraList = [];
+    const seenExtra = new Set();
+
+    const ingestEntry = entry => {
+      if (!entry) return;
+      if (typeof entry === 'string') {
+        const id = entry.trim();
+        if (!id) return;
+        if (!serverMeta.has(id)) serverMeta.set(id, { id, label: CB_STAT_LABEL_MAP.get(id) || id, count: null });
+        if (!CANONICAL_STAT_ID_SET.has(id) && !seenExtra.has(id)) {
+          seenExtra.add(id);
+          extraList.push(id);
+        }
+        return;
+      }
+      const id = String(entry.id || entry.key || entry.stat || '').trim();
+      if (!id) return;
+      const label = String(entry.label || entry.name || CB_STAT_LABEL_MAP.get(id) || id).trim();
+      const rawCount = entry.cardCount != null ? entry.cardCount : entry.count != null ? entry.count : null;
+      const count = rawCount != null && Number.isFinite(Number(rawCount)) ? Number(rawCount) : null;
+      serverMeta.set(id, { id, label, count, primary: !!entry.primary });
+      if (!CB_STAT_LABEL_MAP.has(id)) CB_STAT_LABEL_MAP.set(id, label);
+      if (!CANONICAL_STAT_ID_SET.has(id) && !seenExtra.has(id)) {
+        seenExtra.add(id);
+        extraList.push(id);
+      }
+    };
+
+    const sg = cbState.statGroups;
+    if (Array.isArray(sg)) {
+      sg.forEach(ingestEntry);
+    } else if (sg && typeof sg === 'object') {
+      Object.entries(sg).forEach(([k, v]) => {
+        if (v && typeof v === 'object') ingestEntry(Object.assign({ id: k }, v));
+        else ingestEntry({ id: k, count: v });
+      });
+    }
+
+    const resolveItem = base => {
+      const m = serverMeta.get(base.id);
+      return {
+        id: base.id,
+        label: base.label || (m && m.label) || base.id,
+        count: m ? m.count : null
+      };
+    };
+
+    return {
+      primary: CANONICAL_PRIMARY_STATS.map(resolveItem),
+      secondary: CANONICAL_SECONDARY_STATS.map(resolveItem),
+      extra: extraList.map(id => resolveItem({ id, label: (serverMeta.get(id) && serverMeta.get(id).label) || id }))
+    };
+  }
+
+  function renderCbStatChipsHtml(selectedList, dataAttr, pidAttr = '') {
+    const selectedSet = new Set(normalizeCbStatList(selectedList));
+    const catalog = buildCbStatGroupCatalog();
+    const renderChip = (item, extraCls = '') => {
+      const on = selectedSet.has(item.id);
+      const badge = item.count != null ? `<span class="cb-stat-cnt">${item.count}</span>` : '';
+      return `<button type="button" class="cb-stat-chip-btn${extraCls}${on ? ' on' : ''}" ${dataAttr}="${esc(item.id)}"${pidAttr ? ` data-cb-pid="${esc(pidAttr)}"` : ''} aria-pressed="${on ? 'true' : 'false'}"><span>${esc(item.label)}</span>${badge}</button>`;
+    };
+
+    const primaryHtml = catalog.primary.map(it => renderChip(it, ' is-primary')).join('');
+    const secondaryHtml = catalog.secondary.map(it => renderChip(it, '')).join('');
+    const extraHtml = catalog.extra.length > 0
+      ? `<div class="cb-stat-row is-extra"><span class="cb-stat-row-lbl">อื่นๆ จากเซิร์ฟเวอร์</span><div class="cb-stat-chips">${catalog.extra.map(it => renderChip(it, ' is-extra')).join('')}</div></div>`
+      : '';
+
+    return `
+      <div class="cb-stat-row"><span class="cb-stat-row-lbl">สเตตัสหลัก</span><div class="cb-stat-chips">${primaryHtml}</div></div>
+      <div class="cb-stat-row"><span class="cb-stat-row-lbl">สเตตัสรอง/พิเศษ</span><div class="cb-stat-chips">${secondaryHtml}</div></div>
+      ${extraHtml}
+    `;
+  }
+
+  function formatCbFilterBadgeText(mode, stats) {
+    if (mode === 'stats') {
+      const list = normalizeCbStatList(stats);
+      if (list.length === 0) return '⚠️ ยังไม่เลือก Stat';
+      const labels = list.map(getCbStatLabel);
+      if (labels.length <= 3) return `🎯 ${labels.join(', ')}`;
+      return `🎯 ${labels.slice(0, 3).join(', ')} +${labels.length - 3}`;
+    }
+    return 'ทั้งหมด';
+  }
+
+  function ensureCbProfileFilterDraft(pid) {
+    let draft = cbProfileFilterDrafts.get(pid);
+    if (!draft) {
+      const prof = (cbState.profiles || []).find(x => String(x.profileId) === pid);
+      draft = {
+        filterMode: normalizeCbFilterMode(prof && prof.filterMode, true),
+        selectedStats: normalizeCbStatList(prof && prof.selectedStats),
+        dirty: false
+      };
+      cbProfileFilterDrafts.set(pid, draft);
+    }
+    return draft;
+  }
+
+  function renderCardBookGlobalFilterControls() {
+    const mode = normalizeCbFilterMode(cbDraftFilterMode);
+    document.querySelectorAll('#cb-filter-mode-group .cb-seg-btn').forEach(btn => {
+      const on = btn.getAttribute('data-cb-filter-mode') === mode;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const wrap = document.getElementById('cb-stat-filter-wrap');
+    if (wrap) wrap.hidden = mode !== 'stats';
+
+    const selTxt = document.getElementById('cb-stat-selected-txt');
+    const clearBtn = document.getElementById('cb-clear-stats-btn');
+    const warnEl = document.getElementById('cb-stat-warn');
+    const host = document.getElementById('cb-stat-chips-host');
+
+    const count = cbDraftSelectedStats.length;
+    if (selTxt) selTxt.textContent = `เลือกแล้ว ${count} Stat`;
+    if (clearBtn) clearBtn.disabled = count === 0;
+    if (warnEl) warnEl.hidden = !(mode === 'stats' && count === 0);
+    if (host && mode === 'stats') {
+      const html = renderCbStatChipsHtml(cbDraftSelectedStats, 'data-cb-stat');
+      if (window.PmUiGuard) window.PmUiGuard.setHtmlIfChanged(host, html);
+      else host.innerHTML = html;
+    }
+  }
+
   function applyActiveTabUI() {
     const isBook = activeTab === 'book';
+    const isStone = activeTab === 'stone-book';
+    const isMarket = !isBook && !isStone;
+    const drawer = document.getElementById('cd-drawer');
     const marketPane = document.getElementById('cd-market-pane');
     const bookPane = document.getElementById('cd-book-pane');
+    const stonePane = document.getElementById('cd-stone-book-pane');
     const btnMarket = document.getElementById('cd-mode-market');
     const btnBook = document.getElementById('cd-mode-book');
+    const btnStone = document.getElementById('cd-mode-stone-book');
     const h2 = document.getElementById('cd-head-h2');
     const sub = document.getElementById('cd-head-sub');
     const topFarmBtn = document.getElementById('cd-top-farm-btn');
     const scanBtn = document.getElementById('cd-scan-btn');
 
-    if (marketPane) marketPane.hidden = isBook;
+    if (drawer) drawer.classList.toggle('is-stone-mode', isStone);
+    if (marketPane) marketPane.hidden = !isMarket;
     if (bookPane) bookPane.hidden = !isBook;
+    if (stonePane) stonePane.hidden = !isStone;
     if (btnMarket) {
-      btnMarket.classList.toggle('on', !isBook);
-      btnMarket.setAttribute('aria-selected', isBook ? 'false' : 'true');
+      btnMarket.classList.toggle('on', isMarket);
+      btnMarket.setAttribute('aria-selected', isMarket ? 'true' : 'false');
     }
     if (btnBook) {
       btnBook.classList.toggle('on', isBook);
       btnBook.setAttribute('aria-selected', isBook ? 'true' : 'false');
     }
-    if (topFarmBtn) topFarmBtn.hidden = isBook;
-    if (scanBtn) scanBtn.hidden = isBook;
+    if (btnStone) {
+      btnStone.classList.toggle('on', isStone);
+      btnStone.setAttribute('aria-selected', isStone ? 'true' : 'false');
+    }
+    if (topFarmBtn) topFarmBtn.hidden = !isMarket;
+    if (scanBtn) scanBtn.hidden = !isMarket;
 
     if (h2) {
-      h2.textContent = isBook
-        ? '📖 ซื้อการ์ดยัดสมุดอัตโนมัติ'
-        : '🃏 เช็คราคาการ์ด & เปลี่ยนแมพฟาร์ม';
+      h2.textContent = isStone
+        ? '🪨 ซื้อศิลายัดสมุดอัตโนมัติ'
+        : isBook
+          ? '📖 ซื้อการ์ดยัดสมุดอัตโนมัติ'
+          : '🃏 เช็คราคาการ์ด & เปลี่ยนแมพฟาร์ม';
     }
     if (sub) {
-      sub.textContent = isBook
-        ? 'ตรวจการ์ดที่ขาดในสมุดแต่ละจอ ซื้อเฉพาะ 0 ดาวไม่เกินเพดานแล้วส่งเข้าสมุดให้เอง'
-        : 'ติ๊กเลือกได้หลายการ์ดเพื่อเฉลี่ยจอฟาร์มอัตโนมัติ · ซิงค์ราคากลางทุกเครื่อง';
+      sub.textContent = isStone
+        ? 'ตรวจศิลาที่ยังขาดแต่ละชุด ซื้อเฉพาะศิลาปกติไม่แปรผันไม่เกินเพดานแล้วส่งเข้าสมุดให้เอง'
+        : isBook
+          ? 'ตรวจการ์ดที่ขาดในสมุดแต่ละจอ ซื้อเฉพาะ 0 ดาวไม่เกินเพดานแล้วส่งเข้าสมุดให้เอง'
+          : 'ติ๊กเลือกได้หลายการ์ดเพื่อเฉลี่ยจอฟาร์มอัตโนมัติ · ซิงค์ราคากลางทุกเครื่อง';
     }
 
-    if (isBook) {
+    if (!isMarket) {
       document.body.classList.remove('cd-fp-open');
       const fp = document.getElementById('cd-farm-panel');
       if (fp) {
         fp.classList.remove('is-open');
         fp.setAttribute('aria-hidden', 'true');
       }
-      renderCardBookAll(true);
+      if (isBook) {
+        renderCardBookAll(true);
+      } else if (isStone && window.StoneBookUI && typeof window.StoneBookUI.mount === 'function') {
+        window.StoneBookUI.mount(stonePane);
+      }
     } else {
       renderFarmPanel(true);
     }
@@ -2044,15 +2325,24 @@
   }
 
   function switchActiveTab(tab) {
-    const next = tab === 'book' ? 'book' : 'market';
+    const next = tab === 'stone-book' ? 'stone-book' : tab === 'book' ? 'book' : 'market';
     if (activeTab === next) return;
+    const prev = activeTab;
     activeTab = next;
     try { localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, next); } catch (_) {}
     applyActiveTabUI();
     if (isOpen) {
+      if (prev === 'stone-book' && next !== 'stone-book' && window.StoneBookUI && typeof window.StoneBookUI.onDeactivate === 'function') {
+        window.StoneBookUI.onDeactivate();
+      }
       if (next === 'book') {
         fetchCardBookData(false);
         startCardBookPoll();
+      } else if (next === 'stone-book') {
+        stopCardBookPoll();
+        if (window.StoneBookUI && typeof window.StoneBookUI.onActivate === 'function') {
+          window.StoneBookUI.onActivate();
+        }
       } else {
         stopCardBookPoll();
         fetchCardsData(true);
@@ -2151,6 +2441,58 @@
       });
     }
 
+    const filterModeGroup = document.getElementById('cb-filter-mode-group');
+    const clearStatsBtn = document.getElementById('cb-clear-stats-btn');
+    const statChipsHost = document.getElementById('cb-stat-chips-host');
+
+    if (filterModeGroup) {
+      filterModeGroup.addEventListener('click', e => {
+        const btn = e.target.closest('button[data-cb-filter-mode]');
+        if (!btn) return;
+        const nextMode = normalizeCbFilterMode(btn.getAttribute('data-cb-filter-mode'));
+        if (cbDraftFilterMode === nextMode) return;
+        cbDraftFilterMode = nextMode;
+        cbSettingsDirty = true;
+        renderCardBookGlobalFilterControls();
+        const saveStatusEl = document.getElementById('cb-save-status');
+        if (saveStatusEl) {
+          saveStatusEl.textContent = 'ยังไม่บันทึก';
+          saveStatusEl.classList.add('is-dirty');
+        }
+        saveCardBookSettings(true);
+      });
+    }
+
+    if (clearStatsBtn) {
+      clearStatsBtn.addEventListener('click', () => {
+        if (cbDraftSelectedStats.length === 0) return;
+        cbDraftSelectedStats = [];
+        cbSettingsDirty = true;
+        renderCardBookGlobalFilterControls();
+        saveCardBookSettings(true);
+      });
+    }
+
+    if (statChipsHost) {
+      statChipsHost.addEventListener('click', e => {
+        const chip = e.target.closest('button[data-cb-stat]');
+        if (!chip) return;
+        const statId = String(chip.getAttribute('data-cb-stat') || '');
+        if (!statId) return;
+        const idx = cbDraftSelectedStats.indexOf(statId);
+        if (idx >= 0) cbDraftSelectedStats.splice(idx, 1);
+        else cbDraftSelectedStats.push(statId);
+        cbSettingsDirty = true;
+        renderCardBookGlobalFilterControls();
+        const saveStatusEl = document.getElementById('cb-save-status');
+        if (saveStatusEl) {
+          saveStatusEl.textContent = 'ยังไม่บันทึก';
+          saveStatusEl.classList.add('is-dirty');
+        }
+        saveCardBookSettings(true);
+      });
+    }
+
     const saveBtn = document.getElementById('cb-save-btn');
     if (saveBtn) saveBtn.addEventListener('click', () => saveCardBookSettings(false));
 
@@ -2233,6 +2575,63 @@
           if (cbExpandedIds.has(pid)) cbExpandedIds.delete(pid);
           else cbExpandedIds.add(pid);
           renderCardBookClients(true);
+          return;
+        }
+        const pfToggleBtn = e.target.closest('button[data-cb-pf-toggle]');
+        if (pfToggleBtn) {
+          const pid = String(pfToggleBtn.getAttribute('data-cb-pf-toggle') || '');
+          if (!pid) return;
+          if (cbFilterEditorOpenIds.has(pid)) {
+            cbFilterEditorOpenIds.delete(pid);
+          } else {
+            cbFilterEditorOpenIds.add(pid);
+            const prof = (cbState.profiles || []).find(x => String(x.profileId) === pid);
+            cbProfileFilterDrafts.set(pid, {
+              filterMode: normalizeCbFilterMode(prof && prof.filterMode, true),
+              selectedStats: normalizeCbStatList(prof && prof.selectedStats),
+              dirty: false
+            });
+          }
+          renderCardBookClients(true);
+          return;
+        }
+        const pfModeBtn = e.target.closest('button[data-cb-pf-mode]');
+        if (pfModeBtn) {
+          const pid = String(pfModeBtn.getAttribute('data-cb-pid') || '');
+          const rawMode = pfModeBtn.getAttribute('data-cb-pf-mode');
+          const draft = ensureCbProfileFilterDraft(pid);
+          draft.filterMode = rawMode === 'inherit' ? null : normalizeCbFilterMode(rawMode, true);
+          draft.dirty = true;
+          renderCardBookClients(true);
+          return;
+        }
+        const pfStatBtn = e.target.closest('button[data-cb-pf-stat]');
+        if (pfStatBtn) {
+          const pid = String(pfStatBtn.getAttribute('data-cb-pid') || '');
+          const statId = String(pfStatBtn.getAttribute('data-cb-pf-stat') || '');
+          if (!pid || !statId) return;
+          const draft = ensureCbProfileFilterDraft(pid);
+          const idx = draft.selectedStats.indexOf(statId);
+          if (idx >= 0) draft.selectedStats.splice(idx, 1);
+          else draft.selectedStats.push(statId);
+          draft.dirty = true;
+          renderCardBookClients(true);
+          return;
+        }
+        const pfClearBtn = e.target.closest('button[data-cb-pf-clear]');
+        if (pfClearBtn) {
+          const pid = String(pfClearBtn.getAttribute('data-cb-pf-clear') || '');
+          const draft = ensureCbProfileFilterDraft(pid);
+          draft.selectedStats = [];
+          draft.dirty = true;
+          renderCardBookClients(true);
+          return;
+        }
+        const pfSaveBtn = e.target.closest('button[data-cb-pf-save]');
+        if (pfSaveBtn) {
+          const pid = String(pfSaveBtn.getAttribute('data-cb-pf-save') || '');
+          const draft = ensureCbProfileFilterDraft(pid);
+          saveCardBookProfileFilter(pid, draft.filterMode, draft.selectedStats);
         }
       });
     }
@@ -2258,11 +2657,18 @@
     if (payload.summary && typeof payload.summary === 'object') {
       cbState.summary = Object.assign({}, cbState.summary, payload.summary);
     }
+    if (payload.statGroups !== undefined) {
+      cbState.statGroups = payload.statGroups;
+    }
     if (Array.isArray(payload.profiles)) {
       cbState.profiles = payload.profiles;
     }
     if (Array.isArray(payload.history)) {
       cbState.history = payload.history;
+    }
+    if (!cbSettingsDirty) {
+      cbDraftFilterMode = normalizeCbFilterMode(cbState.settings.filterMode);
+      cbDraftSelectedStats = normalizeCbStatList(cbState.settings.selectedStats);
     }
   }
 
@@ -2309,6 +2715,7 @@
     const card = document.getElementById('cb-settings-card');
     if (!card) return;
     if (!force && (cbSettingsDirty || (window.PmUiGuard && window.PmUiGuard.isInteracting(card)))) {
+      renderCardBookGlobalFilterControls();
       return;
     }
     const s = cbState.settings || {};
@@ -2332,8 +2739,14 @@
     if (includeNightCb) includeNightCb.checked = s.includeNightAlbum !== false;
     if (onlineOnlyCb) onlineOnlyCb.checked = cbOnlineOnly;
 
+    if (!cbSettingsDirty) {
+      cbDraftFilterMode = normalizeCbFilterMode(s.filterMode);
+      cbDraftSelectedStats = normalizeCbStatList(s.selectedStats);
+    }
+
     updateCardBookPricePreview();
     syncCardBookBulkLabels();
+    renderCardBookGlobalFilterControls();
 
     const saveStatusEl = document.getElementById('cb-save-status');
     if (saveStatusEl) {
@@ -2343,7 +2756,10 @@
   }
 
   async function saveCardBookSettings(silent) {
-    if (cbSavingSettings) return;
+    if (cbSavingSettings) {
+      cbPendingSave = true;
+      return;
+    }
     const maxPriceInp = document.getElementById('cb-max-price-m');
     const reserveInp = document.getElementById('cb-reserve-zeny');
     const cooldownInp = document.getElementById('cb-cooldown-sec');
@@ -2362,7 +2778,9 @@
       reserveZeny,
       buyCooldownSec,
       depositExistingInBag: depositBagCb ? !!depositBagCb.checked : true,
-      includeNightAlbum: includeNightCb ? !!includeNightCb.checked : true
+      includeNightAlbum: includeNightCb ? !!includeNightCb.checked : true,
+      filterMode: normalizeCbFilterMode(cbDraftFilterMode),
+      selectedStats: normalizeCbStatList(cbDraftSelectedStats)
     };
 
     cbSavingSettings = true;
@@ -2379,8 +2797,10 @@
       });
       const j = await res.json();
       if (j && j.success) {
-        cbSettingsDirty = false;
-        cbLastSaveText = `บันทึกแล้ว ${fmtTimeClock(Date.now())}`;
+        if (!cbPendingSave) {
+          cbSettingsDirty = false;
+          cbLastSaveText = `บันทึกแล้ว ${fmtTimeClock(Date.now())}`;
+        }
         applyCardBookResponse(j);
         renderCardBookAll(true);
         if (!silent) toast(`บันทึกตั้งค่าสมุดการ์ดแล้ว (เพดาน ${fmtM(maxPriceMillion)}M z)`, 'success');
@@ -2396,6 +2816,46 @@
         b2.disabled = false;
         b2.textContent = '💾 บันทึกตั้งค่า';
       }
+      if (cbPendingSave) {
+        cbPendingSave = false;
+        saveCardBookSettings(true);
+      }
+    }
+  }
+
+  async function saveCardBookProfileFilter(profileId, filterMode, selectedStats) {
+    const cleanMode = normalizeCbFilterMode(filterMode, true);
+    const cleanStats = normalizeCbStatList(selectedStats);
+    try {
+      const res = await fetch(BOOK_API + '/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId,
+          filterMode: cleanMode,
+          selectedStats: cleanMode === 'stats' ? cleanStats : null
+        })
+      });
+      const j = await res.json();
+      if (j && j.success) {
+        const draft = cbProfileFilterDrafts.get(profileId);
+        if (draft) draft.dirty = false;
+        cbFilterEditorOpenIds.delete(profileId);
+        applyCardBookResponse(j);
+        renderCardBookAll(true);
+        toast(
+          cleanMode === null
+            ? 'ตั้งจอนี้ให้ใช้ตัวกรอง Stat ค่ากลางแล้ว'
+            : cleanMode === 'all'
+              ? 'ตั้งจอนี้ให้ยัดหมดทุกใบแล้ว'
+              : `บันทึกตัวกรอง Stat เฉพาะจอแล้ว (${cleanStats.length} Stat)`,
+          'success'
+        );
+      } else {
+        toast((j && j.error) || 'บันทึกตัวกรอง Stat เฉพาะจอไม่สำเร็จ', 'error');
+      }
+    } catch (e) {
+      toast('เกิดข้อผิดพลาด: ' + e.message, 'error');
     }
   }
 
@@ -2537,26 +2997,49 @@
 
   function renderCardBookTabBadge() {
     const badge = document.getElementById('cd-mode-book-badge');
-    if (!badge) return;
-    const sum = cbState.summary || {};
-    const enabledCount = Number(sum.enabledCount) || 0;
-    const profiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
-    const readyCount = profiles.reduce((acc, p) => {
-      if (!p || !p.enabled || !p.online) return acc;
-      return acc + Number(p.missingUnderLimitCount || 0) + Number(p.missingInBagCount || 0);
-    }, 0);
+    if (badge) {
+      const sum = cbState.summary || {};
+      const enabledCount = Number(sum.enabledCount) || 0;
+      const profiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
+      const readyCount = profiles.reduce((acc, p) => {
+        if (!p || !p.enabled || !p.online) return acc;
+        return acc + Number(p.missingUnderLimitCount || 0) + Number(p.missingInBagCount || 0);
+      }, 0);
 
-    if (enabledCount > 0) {
-      badge.className = readyCount > 0 ? 'cd-mode-badge has-ready' : 'cd-mode-badge on';
-      badge.textContent = readyCount > 0 ? `${enabledCount} · ${readyCount}` : `${enabledCount}`;
-      badge.title = readyCount > 0
-        ? `เปิดใช้งาน ${enabledCount} จอ · พบการ์ดพร้อมซื้อ/ยัด ${readyCount} ใบ`
-        : `เปิดใช้งาน ${enabledCount} จอ`;
-    } else {
-      badge.className = 'cd-mode-badge';
-      badge.textContent = '';
-      badge.title = '';
+      if (enabledCount > 0) {
+        badge.className = readyCount > 0 ? 'cd-mode-badge has-ready' : 'cd-mode-badge on';
+        badge.textContent = readyCount > 0 ? `${enabledCount} · ${readyCount}` : `${enabledCount}`;
+        badge.title = readyCount > 0
+          ? `เปิดใช้งาน ${enabledCount} จอ · พบการ์ดพร้อมซื้อ/ยัด ${readyCount} ใบ`
+          : `เปิดใช้งาน ${enabledCount} จอ`;
+      } else {
+        badge.className = 'cd-mode-badge';
+        badge.textContent = '';
+        badge.title = '';
+      }
     }
+
+    const sbBadge = document.getElementById('cd-stone-book-active-badge');
+    if (sbBadge) {
+      const sbSum = window.StoneBookUI && typeof window.StoneBookUI.getBadgeSummary === 'function'
+        ? window.StoneBookUI.getBadgeSummary()
+        : { enabledCount: 0, readyCount: 0 };
+      const sbEn = Number(sbSum.enabledCount) || 0;
+      const sbReady = Number(sbSum.readyCount) || 0;
+      if (sbEn > 0) {
+        sbBadge.className = sbReady > 0 ? 'cd-mode-badge has-ready stone' : 'cd-mode-badge on stone';
+        sbBadge.textContent = sbReady > 0 ? `${sbEn} · ${sbReady}` : `${sbEn}`;
+        sbBadge.title = sbReady > 0
+          ? `เปิดใช้งาน ${sbEn} จอ · พบศิลาพร้อมซื้อ/ยัด ${sbReady} ชิ้น`
+          : `เปิดใช้งาน ${sbEn} จอ`;
+      } else {
+        sbBadge.className = 'cd-mode-badge';
+        sbBadge.textContent = '';
+        sbBadge.title = '';
+      }
+    }
+
+    updateFloatingTabBadge();
   }
 
   function renderCardBookSummary() {
@@ -2595,6 +3078,8 @@
     const allProfiles = Array.isArray(cbState.profiles) ? cbState.profiles : [];
     const globalMaxM = Number(cbState.settings.maxPriceMillion || 1);
     const globalMaxZeny = Number(cbState.settings.maxPriceZeny || Math.round(globalMaxM * 1000000));
+    const globalFilterMode = normalizeCbFilterMode(cbState.settings.filterMode);
+    const globalSelectedStats = normalizeCbStatList(cbState.settings.selectedStats);
 
     let filtered = allProfiles.slice();
     if (cbOnlineOnly) {
@@ -2652,16 +3137,74 @@
       const inBag = Number(p.missingInBagCount) || 0;
       const effMaxZeny = Number(p.effectiveMaxPriceZeny) || (p.maxPriceMillion != null ? Math.round(Number(p.maxPriceMillion) * 1000000) : globalMaxZeny);
       const hasOverride = p.maxPriceMillion != null && Number(p.maxPriceMillion) > 0;
+      const profFilterOv = normalizeCbFilterMode(p.filterMode, true);
+      const hasFilterOv = profFilterOv === 'all' || profFilterOv === 'stats';
+      const effFilterMode = normalizeCbFilterMode(p.effectiveFilterMode || profFilterOv || globalFilterMode);
+      const effSelectedStats = normalizeCbStatList(
+        Array.isArray(p.effectiveSelectedStats)
+          ? p.effectiveSelectedStats
+          : (hasFilterOv && Array.isArray(p.selectedStats) ? p.selectedStats : globalSelectedStats)
+      );
+      const isFiltered = effFilterMode === 'stats';
       const earned = Array.isArray(p.earnedStats) ? p.earnedStats : [];
       const topStats = earned.slice(0, 6);
       const extraStats = earned.slice(6);
       const missingPreview = Array.isArray(p.missingPreview) ? p.missingPreview : [];
+      const matchingMissingCount = Number.isFinite(Number(p.matchingMissingCount))
+        ? Number(p.matchingMissingCount)
+        : Number.isFinite(Number(p.filteredMissingCount))
+          ? Number(p.filteredMissingCount)
+          : Number.isFinite(Number(p.candidateMissingCount))
+            ? Number(p.candidateMissingCount)
+            : missingPreview.filter(c => c && c.matchesFilter !== false).length;
       const isExpanded = cbExpandedIds.has(pid);
+      const isFilterEditorOpen = cbFilterEditorOpenIds.has(pid);
       const boughtCount = Number(p.boughtCount) || 0;
       const depositedCount = Number(p.depositedCount) || 0;
       const totalSpent = Number(p.totalSpent) || 0;
       const scanLabel = cbScanningIds.has(pid) ? '⏳ สแกน...' : '🔍 สแกน';
       const runLabel = cbRunningIds.has(pid) ? '⏳ กำลังทำ...' : '⚡ ซื้อ+ยัด 1 รอบ';
+
+      const filterBadgeText = formatCbFilterBadgeText(effFilterMode, effSelectedStats) + (hasFilterOv ? ' (ตั้งแยก)' : '');
+      const filterBadgeCls = effFilterMode === 'stats' && effSelectedStats.length === 0
+        ? 'cb-filter-badge is-warn'
+        : hasFilterOv
+          ? 'cb-filter-badge is-override'
+          : effFilterMode === 'stats'
+            ? 'cb-filter-badge is-stat'
+            : 'cb-filter-badge';
+
+      let pfEditorHtml = '';
+      if (isFilterEditorOpen) {
+        const draft = ensureCbProfileFilterDraft(pid);
+        const dm = draft.filterMode;
+        const ds = draft.selectedStats;
+        pfEditorHtml = `
+          <div class="cb-pf-editor">
+            <div class="cb-pf-head">
+              <span>🎯 กรอง Stat การ์ดเฉพาะจอนี้</span>
+              <div class="cb-seg-group cb-seg-sm">
+                <button type="button" class="cb-seg-btn${dm === null ? ' on' : ''}" data-cb-pf-mode="inherit" data-cb-pid="${esc(pid)}">ใช้ค่ากลาง</button>
+                <button type="button" class="cb-seg-btn${dm === 'all' ? ' on' : ''}" data-cb-pf-mode="all" data-cb-pid="${esc(pid)}">ยัดหมด</button>
+                <button type="button" class="cb-seg-btn${dm === 'stats' ? ' on' : ''}" data-cb-pf-mode="stats" data-cb-pid="${esc(pid)}">เลือกเฉพาะ Stat</button>
+              </div>
+            </div>
+            ${dm === 'stats' ? `
+              <div class="cb-stat-filter-bar">
+                <span class="cb-stat-selected-txt">เลือกแล้ว ${ds.length} Stat</span>
+                <button type="button" class="cb-link-clear" data-cb-pf-clear="${esc(pid)}"${ds.length === 0 ? ' disabled' : ''}>ล้างที่เลือก</button>
+              </div>
+              <div class="cb-pf-chips">${renderCbStatChipsHtml(ds, 'data-cb-pf-stat', pid)}</div>
+              ${ds.length === 0 ? '<div class="cb-stat-warn">⚠️ กรุณาเลือก Stat อย่างน้อย 1 อย่าง (หากไม่เลือก บอทจะไม่ซื้อ/ไม่ยัดการ์ด)</div>' : ''}
+            ` : `
+              <div class="cb-pf-hint">${dm === null ? `จะใช้ค่ากลาง (${esc(formatCbFilterBadgeText(globalFilterMode, globalSelectedStats))})` : 'จะยัดหมดทุกใบสำหรับจอนี้'}</div>
+            `}
+            <div class="cb-pf-actions">
+              <button type="button" class="cb-btn-sm run" data-cb-pf-save="${esc(pid)}">💾 บันทึกตัวกรองจอนี้</button>
+            </div>
+          </div>
+        `;
+      }
 
       const statusBadge = !online
         ? '<span class="cb-status-pill off">ออฟไลน์</span>'
@@ -2681,7 +3224,12 @@
       let missingHtml = '';
       if (isExpanded) {
         if (missingPreview.length === 0) {
-          missingHtml = `<div class="cb-missing-box"><div class="cb-missing-empty">${missing > 0 ? 'กด "สแกน" เพื่อโหลดรายการการ์ดที่ยังขาด' : 'ครบสมุดแล้วหรือยังไม่ได้สแกน'}</div></div>`;
+          const emptyMsg = isFiltered && (p.lastScanAt || p.scanned) && missing > 0
+            ? 'ไม่มีการ์ดที่ยังขาดซึ่งตรงเงื่อนไข Stat ที่เลือก'
+            : missing > 0
+              ? 'กด "สแกน" เพื่อโหลดรายการการ์ดที่ยังขาด'
+              : 'ครบสมุดแล้วหรือยังไม่ได้สแกน';
+          missingHtml = `<div class="cb-missing-box"><div class="cb-missing-empty">${esc(emptyMsg)}</div></div>`;
         } else {
           const rows = missingPreview.map(c => {
             const lp = Number(c.lowestPrice) || 0;
@@ -2696,13 +3244,17 @@
               priceBadge = `<span class="cb-m-price high">${fmt(lp)} z</span>`;
             }
             const nightBadge = c.album === 'night' ? '<span class="cb-night-badge">Night</span>' : '';
+            const matches = !isFiltered || c.matchesFilter !== false;
+            const missTag = isFiltered && !matches ? '<span class="cb-nomatch-tag">ไม่ตรง Stat</span>' : '';
+            const bonusDisplay = c.bonusText || fmtBonusText(c.bonus);
             return `
-              <div class="cb-missing-row${cardInBag ? ' is-bag' : cardUnder ? ' is-ok' : ''}">
+              <div class="cb-missing-row${cardInBag ? ' is-bag' : cardUnder ? ' is-ok' : ''}${!matches ? ' is-dim' : ''}">
                 <div class="cb-m-name">
                   <span>${esc(c.name || ('#' + c.itemId))}</span>
                   ${nightBadge}
+                  ${missTag}
                 </div>
-                <div class="cb-m-bonus" title="${esc(fmtBonusText(c.bonus))}">${esc(fmtBonusText(c.bonus))}</div>
+                <div class="cb-m-bonus" title="${esc(bonusDisplay)}">${esc(bonusDisplay)}</div>
                 <div class="cb-m-price-col">${priceBadge}</div>
               </div>
             `;
@@ -2729,6 +3281,7 @@
               <div class="cb-cc-meta">
                 <span>💰 <b>${Math.round(zeny).toLocaleString('th-TH')}</b> z</span>
                 ${hasOverride ? `<span class="cb-ov-badge">เพดานจอนี้ ${esc(fmtM(p.maxPriceMillion))}M</span>` : `<span class="cb-global-badge">ใช้เพดานรวม ${esc(fmtM(globalMaxM))}M</span>`}
+                <span class="${filterBadgeCls}">${esc(filterBadgeText)}</span>
               </div>
             </div>
             <label class="cb-switch" title="${enabled ? 'ปิดระบบซื้อการ์ดยัดสมุดสำหรับจอนี้' : 'เปิดระบบซื้อการ์ดยัดสมุดสำหรับจอนี้'}">
@@ -2741,7 +3294,7 @@
             <div class="cb-progress-head">
               <span>สมุดการ์ด <b>${reg} / ${total}</b> ใบ (${pct}%)</span>
               <span class="cb-prog-chips">
-                <span class="cb-pchip miss">ขาด ${missing}</span>
+                ${isFiltered ? `<span class="cb-pchip match">ตรงเงื่อนไข ${matchingMissingCount} / ขาด ${missing} ใบ</span>` : `<span class="cb-pchip miss">ขาด ${missing}</span>`}
                 ${underLimit > 0 ? `<span class="cb-pchip ready">พร้อมซื้อ ${underLimit}</span>` : ''}
                 ${inBag > 0 ? `<span class="cb-pchip bag">ในกระเป๋า ${inBag}</span>` : ''}
               </span>
@@ -2760,11 +3313,13 @@
               <span>M</span>
             </label>
             ${hasOverride ? `<button type="button" class="cb-ov-clear" data-cb-clear-ov="${esc(pid)}" title="ล้างเพดานเฉพาะจอ กลับไปใช้ค่ารวม">✕</button>` : ''}
+            <button type="button" class="cb-btn-sm pf${isFilterEditorOpen ? ' on' : ''}" data-cb-pf-toggle="${esc(pid)}">🎯 กรอง Stat</button>
             <button type="button" class="cb-btn-sm scan" data-cb-scan="${esc(pid)}"${!canAct ? ' disabled' : ''}>${scanLabel}</button>
             <button type="button" class="cb-btn-sm run" data-cb-run="${esc(pid)}"${!canAct ? ' disabled' : ''}>${runLabel}</button>
             <button type="button" class="cb-btn-sm expand${isExpanded ? ' on' : ''}" data-cb-expand="${esc(pid)}">📋 การ์ดที่ขาด (${missing})</button>
           </div>
 
+          ${pfEditorHtml}
           ${missingHtml}
 
           <div class="cb-cc-foot">
@@ -2834,14 +3389,21 @@
     renderCardBookHistory();
   }
 
+  function openDrawerOnTab(tab) {
+    const next = tab === 'stone-book' ? 'stone-book' : tab === 'book' ? 'book' : 'market';
+    activeTab = next;
+    try { localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, next); } catch (_) {}
+    toggleDrawer(true);
+  }
+
   function init() {
     buildDOM();
-    window.openCardMarketDrawer = () => toggleDrawer(true);
-    window.openCardBookDrawer = () => {
-      activeTab = 'book';
-      try { localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, 'book'); } catch (_) {}
-      toggleDrawer(true);
-    };
+    window.openCardMarketDrawer = () => openDrawerOnTab('market');
+    window.openCardBookDrawer = () => openDrawerOnTab('book');
+    window.openStoneBookDrawer = () => openDrawerOnTab('stone-book');
+    window.addEventListener('pm:stone-book-updated', () => {
+      renderCardBookTabBadge();
+    });
     const prevPartyHook = window.onPartyDataUpdated;
     window.onPartyDataUpdated = function (pData) {
       if (typeof prevPartyHook === 'function') {

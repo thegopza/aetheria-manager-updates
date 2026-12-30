@@ -90,6 +90,7 @@ const { createPremiumService } = require("./premium_api");
 const { createGuildService } = require("./guild_api");
 const { createCardMarketService } = require("./card_market_api");
 const { createCardBookService } = require("./card_book_api");
+const { createStoneBookService } = require("./stone_book_api");
 const { createMarketSniperService } = require("./market_sniper_api");
 const { createTowerCarryService } = require("./tower_carry");
 const { createBotAutoUpdater } = require("./bot_auto_update");
@@ -6565,6 +6566,16 @@ const cardBookService = createCardBookService({
 });
 cardBookService.start();
 
+// Auto Stone Book Buyer & Depositor (manager/stone_book_api.js)
+const stoneBookService = createStoneBookService({
+  loadProfiles,
+  evalProfilePort,
+  queryProfileState: async (p) => (p && p.debugPort) ? await queryClientState(p.debugPort) : null,
+  isBusy: () => botAutoUpdater.isBusy() || consolidationState.running || Boolean(typeof fleetZenyService !== 'undefined' && fleetZenyService && fleetZenyService.getState()?.running),
+  configFile: path.join(__dirname, "data", "stone_book_config.json")
+});
+stoneBookService.start();
+
 // Centralized Market Misprice Sniper & Auto-Flip Engine (manager/market_sniper_api.js)
 const marketSniperService = createMarketSniperService({
   loadProfiles,
@@ -9072,6 +9083,8 @@ const server = http.createServer(async (req, res) => {
   if (await cardMarketService.handleRoute(req, res, pathname, sendJSON)) return;
   // Auto Card Book Buyer & Depositor — see card_book_api.js
   if (await cardBookService.handleRoute(req, res, pathname, sendJSON)) return;
+  // Auto Stone Book Buyer & Depositor — see stone_book_api.js
+  if (await stoneBookService.handleRoute(req, res, pathname, sendJSON)) return;
   // Centralized Market Misprice Sniper & Auto-Flip — see market_sniper_api.js
   if (await marketSniperService.handleRoute(req, res, pathname, sendJSON)) return;
   // Endless Tower 100-Floor Carry System — see tower_carry.js

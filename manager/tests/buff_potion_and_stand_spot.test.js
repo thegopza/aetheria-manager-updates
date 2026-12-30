@@ -256,7 +256,21 @@ test('app.js renders and wires #p-ingame-stay-alert and #p-stand-spot-* controls
 
 test('index.html bumps v4.63.29 and update_log.js v4.63.29 follows user-friendly Rule 2.1', () => {
   assert.match(indexHtmlSrc, /app\.js\?v=4\.63\.29/);
-  assert.match(indexHtmlSrc, /update_log\.js\?v=4\.63\.29/);
+  const latestVerMatch = updateLogSrc.match(/version:\s*'v(\d+\.\d+\.\d+(?:\.\d+)?)'/);
+  assert.ok(latestVerMatch, 'UPDATE_LOGS[0] must define a version');
+  const htmlLogVerMatch = indexHtmlSrc.match(/update_log\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
+  assert.ok(htmlLogVerMatch, 'index.html must include cache-busted update_log.js');
+  assert.equal(htmlLogVerMatch[1], latestVerMatch[1], 'index.html update_log.js ?v= must match latest UPDATE_LOGS entry');
+  const cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number);
+    const pb = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  };
+  assert.ok(cmpVer(htmlLogVerMatch[1], '4.63.29') >= 0, 'update_log.js ?v= must be >= 4.63.29');
   assert.match(updateLogSrc, /version:\s*'v4\.63\.29'/);
 
   const entryMatch = updateLogSrc.match(/version:\s*'v4\.63\.29'[\s\S]*?\n\s*\},/);

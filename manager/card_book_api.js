@@ -17,8 +17,8 @@
 //
 // REST API:
 //   GET  /api/card-book
-//   POST /api/card-book/settings   { maxPriceMillion?, reserveZeny?, buyCooldownSec?, depositExistingInBag?, includeNightAlbum? }
-//   POST /api/card-book/toggle     { profileId: "<id>" | "*", enabled?, maxPriceMillion?, onlyOnline? }
+//   POST /api/card-book/settings   { maxPriceMillion?, reserveZeny?, buyCooldownSec?, depositExistingInBag?, includeNightAlbum?, filterMode?, selectedStats? }
+//   POST /api/card-book/toggle     { profileId: "<id>" | "*", enabled?, maxPriceMillion?, filterMode?, selectedStats?, onlyOnline? }
 //   POST /api/card-book/scan-now   { profileId?: "<id>" }
 //   POST /api/card-book/run-once   { profileId: "<id>" }
 
@@ -35,8 +35,91 @@ const DEFAULT_SETTINGS = {
   reserveZeny: 200000,
   buyCooldownSec: 20,
   depositExistingInBag: true,
-  includeNightAlbum: true
+  includeNightAlbum: true,
+  filterMode: 'all',
+  selectedStats: []
 };
+
+const MAX_SELECTED_STATS = 40;
+
+const BOOK_STAT_GROUPS = [
+  { id: 'ATK', label: 'ATK', keys: ['MELEE_ATTACK', 'ATK', 'ATK_PERCENT', 'MELEE_DAMAGE_PERCENT', 'RANGE_DAMAGE_PERCENT', 'PHYSICAL_DAMAGE_PERCENT', 'PHYSICAL_ATTACK'], prefixes: [] },
+  { id: 'MATK', label: 'MATK', keys: ['MAGIC_ATTACK', 'MATK', 'MATK_PERCENT', 'MAGIC_DAMAGE_PERCENT'], prefixes: [] },
+  { id: 'CRI', label: 'CRIT', keys: ['CRI', 'CRIT', 'CRIT_RATE', 'CRIT_DAMAGE', 'CRIT_DAMAGE_PERCENT'], prefixes: [] },
+  { id: 'HP', label: 'Max HP', keys: ['MAXHP', 'MAX_HP', 'HP', 'MAXHP_PERCENT', 'HP_PERCENT'], prefixes: [] },
+  { id: 'SP', label: 'Max SP', keys: ['MAXSP', 'MAX_SP', 'SP', 'MAXSP_PERCENT', 'SP_PERCENT'], prefixes: [] },
+  { id: 'DEF', label: 'DEF', keys: ['MELEE_DEFENSE', 'DEF', 'DEF_PERCENT'], prefixes: [] },
+  { id: 'MDEF', label: 'MDEF', keys: ['MAGIC_DEFENSE', 'MDEF', 'MDEF_PERCENT'], prefixes: [] },
+  { id: 'HIT', label: 'HIT', keys: ['HIT', 'ACCURACY'], prefixes: [] },
+  { id: 'FLEE', label: 'FLEE', keys: ['FLEE', 'DODGE'], prefixes: [] },
+  { id: 'ASPD', label: 'ASPD', keys: ['ATK_SPEED_PERCENT', 'ASPD', 'ATTACK_SPEED'], prefixes: [] },
+  { id: 'STR', label: 'STR', keys: ['STR'], prefixes: [] },
+  { id: 'AGI', label: 'AGI', keys: ['AGI'], prefixes: [] },
+  { id: 'VIT', label: 'VIT', keys: ['VIT'], prefixes: [] },
+  { id: 'INT', label: 'INT', keys: ['INT'], prefixes: [] },
+  { id: 'DEX', label: 'DEX', keys: ['DEX'], prefixes: [] },
+  { id: 'LUK', label: 'LUK', keys: ['LUK'], prefixes: [] },
+  { id: 'DMG_RED', label: 'ลดดาเมจ/บล็อก', keys: ['DAMAGE_REDUCTION', 'BLOCK_CHANCE', 'FREEZE_RESIST'], prefixes: ['RESIST_ELEMENT_', 'RESIST_RACE_', 'RESIST_SIZE_'] },
+  { id: 'VS_BOSS', label: 'ตีบอส/ขนาด', keys: ['VS_BOSS', 'VS_SIZE_ALL'], prefixes: ['VS_RACE_', 'VS_ELEMENT_'] },
+  { id: 'HEAL', label: 'ฮีล/ยา %', keys: ['HEAL_POWER', 'POTION_HEAL_PERCENT'], prefixes: [] }
+];
+
+const STAT_LABELS_TH = {
+  MAXHP: 'Max HP',
+  MAX_HP: 'Max HP',
+  HP: 'HP',
+  MAXHP_PERCENT: 'Max HP %',
+  HP_PERCENT: 'HP %',
+  MAXSP: 'Max SP',
+  MAX_SP: 'Max SP',
+  SP: 'SP',
+  MAXSP_PERCENT: 'Max SP %',
+  SP_PERCENT: 'SP %',
+  MELEE_ATTACK: 'ATK',
+  PHYSICAL_ATTACK: 'ATK',
+  ATK: 'ATK',
+  ATK_PERCENT: 'ATK %',
+  MAGIC_ATTACK: 'MATK',
+  MATK: 'MATK',
+  MATK_PERCENT: 'MATK %',
+  MELEE_DAMAGE_PERCENT: 'ดาเมจประชิด %',
+  RANGE_DAMAGE_PERCENT: 'ดาเมจระยะไกล %',
+  PHYSICAL_DAMAGE_PERCENT: 'ดาเมจกายภาพ %',
+  MAGIC_DAMAGE_PERCENT: 'ดาเมจเวท %',
+  MELEE_DEFENSE: 'DEF',
+  DEF: 'DEF',
+  DEF_PERCENT: 'DEF %',
+  MAGIC_DEFENSE: 'MDEF',
+  MDEF: 'MDEF',
+  MDEF_PERCENT: 'MDEF %',
+  HIT: 'HIT',
+  ACCURACY: 'HIT',
+  FLEE: 'FLEE',
+  DODGE: 'FLEE',
+  CRI: 'CRIT',
+  CRIT: 'CRIT',
+  CRIT_RATE: 'CRIT %',
+  CRIT_DAMAGE: 'แรงคริ',
+  CRIT_DAMAGE_PERCENT: 'แรงคริ %',
+  ATK_SPEED_PERCENT: 'ASPD %',
+  ASPD: 'ASPD',
+  ATTACK_SPEED: 'ASPD',
+  STR: 'STR',
+  AGI: 'AGI',
+  VIT: 'VIT',
+  INT: 'INT',
+  DEX: 'DEX',
+  LUK: 'LUK',
+  VS_BOSS: 'ดาเมจใส่บอส/MVP %',
+  VS_SIZE_ALL: 'ดาเมจใส่ทุกขนาด %',
+  DAMAGE_REDUCTION: 'ลดดาเมจ %',
+  BLOCK_CHANCE: 'โอกาสบล็อก %',
+  POTION_HEAL_PERCENT: 'ยาฟื้น HP/SP %',
+  HEAL_POWER: 'พลังฮีล %',
+  FREEZE_RESIST: 'ต้านแช่แข็ง %'
+};
+
+const BOOK_STAT_GROUP_MAP = new Map(BOOK_STAT_GROUPS.map(g => [g.id, g]));
 
 const TICK_MS = 30 * 1000;
 const MISS_COOLDOWN_MS = 10 * 60 * 1000;
@@ -58,6 +141,7 @@ const BUSY_FLAGS = [
   '__isWeightScrollBusy',
   '__planMarketBuyInFlight',
   '__isCardBookBusy',
+  '__isStoneBookBusy',
   '__towerCarryActive'
 ];
 
@@ -71,6 +155,173 @@ function clampNumber(val, min, max, fallback) {
 
 function roundMillion(val) {
   return Math.round(Number(val) * 1000) / 1000;
+}
+
+function sanitizeFilterMode(val, fallback = 'all') {
+  if (val === 'stats' || val === 'all') return val;
+  return fallback === 'stats' ? 'stats' : 'all';
+}
+
+function sanitizeOptionalFilterMode(val) {
+  if (val === 'stats' || val === 'all') return val;
+  return null;
+}
+
+function sanitizeSelectedStats(raw, fallback = []) {
+  const src = Array.isArray(raw) ? raw : (Array.isArray(fallback) ? fallback : []);
+  const out = [];
+  const seen = new Set();
+  for (const item of src) {
+    const key = String(item || '').trim().toUpperCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= MAX_SELECTED_STATS) break;
+  }
+  return out;
+}
+
+function formatStatLabel(stat) {
+  const raw = String(stat || '').trim();
+  if (!raw) return '';
+  const up = raw.toUpperCase();
+  if (STAT_LABELS_TH[up]) return STAT_LABELS_TH[up];
+  if (up.startsWith('VS_ELEMENT_')) return `ดาเมจใส่ธาตุ ${up.slice('VS_ELEMENT_'.length)} %`;
+  if (up.startsWith('VS_RACE_')) return `ดาเมจใส่เผ่า ${up.slice('VS_RACE_'.length)} %`;
+  if (up.startsWith('VS_SIZE_')) return `ดาเมจใส่ขนาด ${up.slice('VS_SIZE_'.length)} %`;
+  if (up.startsWith('RESIST_ELEMENT_')) return `ลดดาเมจจากธาตุ ${up.slice('RESIST_ELEMENT_'.length)} %`;
+  if (up.startsWith('RESIST_RACE_')) return `ลดดาเมจจากเผ่า ${up.slice('RESIST_RACE_'.length)} %`;
+  if (up.startsWith('RESIST_SIZE_')) return `ลดดาเมจจากขนาด ${up.slice('RESIST_SIZE_'.length)} %`;
+  if (up.startsWith('ELEMENT_DAMAGE_')) return `ดาเมจธาตุ ${up.slice('ELEMENT_DAMAGE_'.length)} %`;
+  return raw;
+}
+
+function getCardBookBonuses(card) {
+  if (!card || typeof card !== 'object') return [];
+  // ONLY read permanent book/deposit bonuses (`bonus` from live collection, `album` from game_items_cache).
+  // NEVER read equip `attributes` or `specials`.
+  if (Array.isArray(card.bonus)) return card.bonus;
+  if (Array.isArray(card.album)) return card.album;
+  return [];
+}
+
+function statKeyMatchesSelector(rawStatKey, selector) {
+  const statKey = String(rawStatKey || '').trim().toUpperCase();
+  const sel = String(selector || '').trim().toUpperCase();
+  if (!statKey || !sel) return false;
+  if (statKey === sel) return true;
+  const grp = BOOK_STAT_GROUP_MAP.get(sel);
+  if (grp) {
+    if (grp.keys.includes(statKey)) return true;
+    for (const pfx of grp.prefixes) {
+      if (statKey.startsWith(pfx)) return true;
+    }
+  }
+  return false;
+}
+
+function getMatchedStatGroups(bonusArr, selectedStats = []) {
+  const list = Array.isArray(bonusArr) ? bonusArr : [];
+  const sels = Array.isArray(selectedStats) && selectedStats.length > 0
+    ? sanitizeSelectedStats(selectedStats)
+    : BOOK_STAT_GROUPS.map(g => g.id);
+  const matched = [];
+  const seen = new Set();
+  for (const b of list) {
+    if (!b || !b.stat) continue;
+    const val = Number(b.value);
+    if (b.value !== undefined && (!Number.isFinite(val) || val === 0)) continue;
+    const statKey = String(b.stat).trim().toUpperCase();
+    for (const sel of sels) {
+      if (seen.has(sel)) continue;
+      if (statKeyMatchesSelector(statKey, sel)) {
+        seen.add(sel);
+        matched.push(sel);
+      }
+    }
+  }
+  return matched;
+}
+
+function cardMatchesStatFilter(card, filterMode = 'all', selectedStats = []) {
+  if (sanitizeFilterMode(filterMode) !== 'stats') return true;
+  const sels = sanitizeSelectedStats(selectedStats);
+  // FAIL-CLOSED: stats mode with 0 selected stats matches ZERO cards
+  if (sels.length === 0) return false;
+  const bonuses = getCardBookBonuses(card);
+  if (!bonuses.length) return false;
+  for (const b of bonuses) {
+    if (!b || !b.stat) continue;
+    const val = Number(b.value);
+    if (b.value !== undefined && (!Number.isFinite(val) || val === 0)) continue;
+    const statKey = String(b.stat).trim().toUpperCase();
+    for (const sel of sels) {
+      if (statKeyMatchesSelector(statKey, sel)) return true;
+    }
+  }
+  return false;
+}
+
+function resolveEffectiveFilter(settings, profileEntry) {
+  const globalMode = sanitizeFilterMode(settings && settings.filterMode, 'all');
+  const globalStats = sanitizeSelectedStats(settings && settings.selectedStats, []);
+  const pMode = profileEntry ? sanitizeOptionalFilterMode(profileEntry.filterMode) : null;
+  if (pMode === null) {
+    return { filterMode: globalMode, selectedStats: globalMode === 'stats' ? globalStats : [] };
+  }
+  if (pMode === 'all') {
+    return { filterMode: 'all', selectedStats: [] };
+  }
+  const pStats = profileEntry && Array.isArray(profileEntry.selectedStats)
+    ? sanitizeSelectedStats(profileEntry.selectedStats, [])
+    : globalStats;
+  return { filterMode: 'stats', selectedStats: pStats };
+}
+
+function buildStatGroupsCatalog(cardsList) {
+  const cards = Array.isArray(cardsList) ? cardsList : [];
+  const counts = new Map();
+  for (const g of BOOK_STAT_GROUPS) counts.set(g.id, 0);
+  const extraKeys = new Map();
+
+  for (const c of cards) {
+    const bonuses = getCardBookBonuses(c);
+    if (!bonuses.length) continue;
+    const matchedIds = new Set();
+    for (const b of bonuses) {
+      if (!b || !b.stat) continue;
+      const val = Number(b.value);
+      if (b.value !== undefined && (!Number.isFinite(val) || val === 0)) continue;
+      const key = String(b.stat).trim().toUpperCase();
+      let matchedAnyGroup = false;
+      for (const g of BOOK_STAT_GROUPS) {
+        if (statKeyMatchesSelector(key, g.id)) {
+          matchedIds.add(g.id);
+          matchedAnyGroup = true;
+        }
+      }
+      if (!matchedAnyGroup) {
+        extraKeys.set(key, (extraKeys.get(key) || 0) + 1);
+      }
+    }
+    for (const gid of matchedIds) {
+      counts.set(gid, (counts.get(gid) || 0) + 1);
+    }
+  }
+
+  const groups = BOOK_STAT_GROUPS.map(g => ({
+    id: g.id,
+    label: g.label,
+    count: counts.get(g.id) || 0
+  }));
+  const extras = Array.from(extraKeys.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, count]) => ({
+      id: key,
+      label: formatStatLabel(key),
+      count
+    }));
+  return groups.concat(extras);
 }
 
 function sanitizeSettings(raw, base = DEFAULT_SETTINGS) {
@@ -91,6 +342,12 @@ function sanitizeSettings(raw, base = DEFAULT_SETTINGS) {
   const includeNightAlbum = src.includeNightAlbum !== undefined
     ? Boolean(src.includeNightAlbum)
     : (fb.includeNightAlbum !== undefined ? Boolean(fb.includeNightAlbum) : DEFAULT_SETTINGS.includeNightAlbum);
+  const filterMode = src.filterMode !== undefined
+    ? sanitizeFilterMode(src.filterMode, fb.filterMode)
+    : sanitizeFilterMode(fb.filterMode, DEFAULT_SETTINGS.filterMode);
+  const selectedStats = src.selectedStats !== undefined
+    ? sanitizeSelectedStats(src.selectedStats, [])
+    : sanitizeSelectedStats(fb.selectedStats, DEFAULT_SETTINGS.selectedStats);
 
   return {
     maxPriceMillion,
@@ -98,7 +355,9 @@ function sanitizeSettings(raw, base = DEFAULT_SETTINGS) {
     reserveZeny,
     buyCooldownSec,
     depositExistingInBag,
-    includeNightAlbum
+    includeNightAlbum,
+    filterMode,
+    selectedStats
   };
 }
 
@@ -111,6 +370,10 @@ function sanitizeProfileEntry(raw) {
       maxPriceMillion = roundMillion(clampNumber(n, 0.01, 500, 1));
     }
   }
+  const filterMode = sanitizeOptionalFilterMode(r.filterMode);
+  const selectedStats = Array.isArray(r.selectedStats)
+    ? sanitizeSelectedStats(r.selectedStats, [])
+    : null;
   const missCooldowns = {};
   if (r.missCooldowns && typeof r.missCooldowns === 'object') {
     for (const [k, v] of Object.entries(r.missCooldowns)) {
@@ -129,6 +392,8 @@ function sanitizeProfileEntry(raw) {
   return {
     enabled: Boolean(r.enabled),
     maxPriceMillion,
+    filterMode,
+    selectedStats,
     boughtCount: Math.max(0, Number(r.boughtCount) || 0),
     depositedCount: Math.max(0, Number(r.depositedCount) || 0),
     totalSpent: Math.max(0, Number(r.totalSpent) || 0),
@@ -147,7 +412,7 @@ function formatBonusText(bonusArr) {
     .filter(b => b && b.stat && Number.isFinite(Number(b.value)))
     .map(b => {
       const v = Number(b.value);
-      return `${b.stat} ${v >= 0 ? '+' : ''}${v}`;
+      return `${formatStatLabel(b.stat)} ${v >= 0 ? '+' : ''}${v}`;
     })
     .join(', ');
 }
@@ -196,9 +461,11 @@ function computeBookStats(collection, includeNightAlbum = true) {
   };
 }
 
-function findBagEligibleCardSlots(bagItems, missingCards) {
+function findBagEligibleCardSlots(bagItems, missingCards, filterMode = 'all', selectedStats = []) {
   const items = Array.isArray(bagItems) ? bagItems : [];
-  const missingById = new Map((Array.isArray(missingCards) ? missingCards : []).map(c => [Number(c.itemId), c]));
+  const eligibleMissing = (Array.isArray(missingCards) ? missingCards : [])
+    .filter(c => cardMatchesStatFilter(c, filterMode, selectedStats));
+  const missingById = new Map(eligibleMissing.map(c => [Number(c.itemId), c]));
   const bestByItemId = new Map();
 
   for (const it of items) {
@@ -266,7 +533,7 @@ function pickBestCardListing(listings, targetItemId, maxPriceZeny, spendable, se
   return eligible[0];
 }
 
-function selectCandidateCards(missingCards, priceMap, effectiveMaxPriceZeny, missCooldowns, now, maxCount = MAX_CANDIDATES_PER_TICK, bagCardIds = new Set()) {
+function selectCandidateCards(missingCards, priceMap, effectiveMaxPriceZeny, missCooldowns, now, maxCount = MAX_CANDIDATES_PER_TICK, bagCardIds = new Set(), filterMode = 'all', selectedStats = []) {
   const list = Array.isArray(missingCards) ? missingCards : [];
   const prices = (priceMap && typeof priceMap === 'object') ? priceMap : {};
   const cooldowns = (missCooldowns && typeof missCooldowns === 'object') ? missCooldowns : {};
@@ -274,9 +541,14 @@ function selectCandidateCards(missingCards, priceMap, effectiveMaxPriceZeny, mis
   const nowMs = Number(now) || Date.now();
   const bagSet = bagCardIds instanceof Set ? bagCardIds : new Set();
 
+  if (sanitizeFilterMode(filterMode) === 'stats' && sanitizeSelectedStats(selectedStats).length === 0) {
+    return [];
+  }
+
   const candidates = [];
   for (const c of list) {
     if (!c || !Number(c.itemId)) continue;
+    if (!cardMatchesStatFilter(c, filterMode, selectedStats)) continue;
     const iid = Number(c.itemId);
     if (bagSet.has(iid)) continue; // Already in bag — deposit step handles it for free
     const cdUntil = Number(cooldowns[iid] ?? cooldowns[String(iid)]) || 0;
@@ -309,11 +581,14 @@ function selectCandidateCards(missingCards, priceMap, effectiveMaxPriceZeny, mis
   return candidates.slice(0, Math.max(0, Number(maxCount) || 0)).map(x => x.card);
 }
 
-function buildMissingPreview(missingCards, priceMap, effectiveMaxPriceZeny, bagCardIds = new Set(), limit = MISSING_PREVIEW_LIMIT) {
-  const list = Array.isArray(missingCards) ? missingCards : [];
+function buildMissingPreview(missingCards, priceMap, effectiveMaxPriceZeny, bagCardIds = new Set(), limit = MISSING_PREVIEW_LIMIT, filterMode = 'all', selectedStats = []) {
+  const list = (Array.isArray(missingCards) ? missingCards : [])
+    .filter(c => cardMatchesStatFilter(c, filterMode, selectedStats));
   const prices = (priceMap && typeof priceMap === 'object') ? priceMap : {};
   const maxP = Number(effectiveMaxPriceZeny) || 0;
   const bagSet = bagCardIds instanceof Set ? bagCardIds : new Set();
+  const effMode = sanitizeFilterMode(filterMode);
+  const effStats = sanitizeSelectedStats(selectedStats);
 
   let missingUnderLimitCount = 0;
   let missingInBagCount = 0;
@@ -326,11 +601,14 @@ function buildMissingPreview(missingCards, priceMap, effectiveMaxPriceZeny, bagC
     const underLimit = Boolean(lowestPrice > 0 && maxP > 0 && lowestPrice <= maxP);
     if (inBag) missingInBagCount++;
     else if (underLimit) missingUnderLimitCount++;
+    const bonus = getCardBookBonuses(c);
     return {
       itemId: iid,
       name: String(c.name || ''),
       album: c.album || null,
-      bonus: Array.isArray(c.bonus) ? c.bonus : [],
+      bonus,
+      bonusText: formatBonusText(bonus),
+      matchedGroups: getMatchedStatGroups(bonus, effMode === 'stats' ? effStats : []),
       lowestPrice,
       inBag,
       underLimit
@@ -616,9 +894,17 @@ function buildDepositAndBuyCode({
   includeNightAlbum = true,
   candidates = [],
   skipItemIds = [],
+  allowedItemIds = null,
+  filterMode = 'all',
+  selectedStats = [],
   maxPriceZeny = 1000000,
   reserveZeny = 200000
 }) {
+  const normFilterMode = sanitizeFilterMode(filterMode);
+  const normSelectedStats = sanitizeSelectedStats(selectedStats);
+  const hasAllowedFilter = Array.isArray(allowedItemIds);
+  const allowedList = hasAllowedFilter ? allowedItemIds.map(Number).filter(Boolean) : null;
+  const statGroupsObj = BOOK_STAT_GROUPS.map(g => ({ id: g.id, keys: g.keys, prefixes: g.prefixes }));
   return `(async () => {
     ${IN_PAGE_COLLECTION_HELPERS}
     const room = getRoom();
@@ -632,6 +918,37 @@ function buildDepositAndBuyCode({
     if (document.querySelector('.human-check')) {
       return { ok: false, busy: true, reason: 'human-check' };
     }
+
+    const effFilterMode = ${JSON.stringify(normFilterMode)};
+    const effSelectedStats = ${JSON.stringify(normSelectedStats)};
+    if (effFilterMode === 'stats' && effSelectedStats.length === 0) {
+      const infoEarly = readCharAndZeny();
+      return { ok: true, action: 'no_stats_selected', missIds: [], charName: infoEarly.charName, zeny: infoEarly.zeny, collection: window.__latestCollection || null };
+    }
+    const statGroups = ${JSON.stringify(statGroupsObj)};
+    const groupById = {};
+    for (const g of statGroups) groupById[g.id] = g;
+    const matchesStatFilterInPage = (card) => {
+      if (effFilterMode !== 'stats') return true;
+      if (!effSelectedStats.length) return false;
+      const bonus = (card && Array.isArray(card.bonus)) ? card.bonus : ((card && Array.isArray(card.album)) ? card.album : []);
+      if (!bonus.length) return false;
+      for (const b of bonus) {
+        if (!b || !b.stat) continue;
+        const val = Number(b.value);
+        if (b.value !== undefined && (!Number.isFinite(val) || val === 0)) continue;
+        const sk = String(b.stat).trim().toUpperCase();
+        for (const sel of effSelectedStats) {
+          if (sk === sel) return true;
+          const g = groupById[sel];
+          if (g) {
+            if (g.keys.includes(sk)) return true;
+            for (const pfx of g.prefixes) { if (sk.startsWith(pfx)) return true; }
+          }
+        }
+      }
+      return false;
+    };
 
     // Acquire atomic locks across Card Book, Plan Market buys, Sniper, and bot_auto_update
     window.__isCardBookBusy = true;
@@ -721,13 +1038,18 @@ function buildDepositAndBuyCode({
       const depositExisting = ${JSON.stringify(Boolean(depositExistingInBag))};
       const maxPrice = ${Number(maxPriceZeny) || 1000000};
       const reserve = ${Math.max(0, Number(reserveZeny) || 0)};
-      const candidateList = ${JSON.stringify(candidates.map(c => ({ itemId: Number(c.itemId), name: String(c.name || ''), bonus: Array.isArray(c.bonus) ? c.bonus : [], album: c.album || null })))};
+      const candidateList = ${JSON.stringify(candidates.map(c => ({ itemId: Number(c.itemId), name: String(c.name || ''), bonus: getCardBookBonuses(c), album: c.album || null })))};
       const skipSet = new Set(${JSON.stringify((Array.isArray(skipItemIds) ? skipItemIds : []).map(Number).filter(Boolean))});
+      const hasAllowedIds = ${JSON.stringify(hasAllowedFilter)};
+      const allowedSet = hasAllowedIds ? new Set(${JSON.stringify(allowedList || [])}) : null;
 
       const ownedSet = new Set(col.registered.map(Number).filter(Boolean));
       const eligibleMissing = col.cards.filter(c => {
         const iid = Number(c && c.itemId);
-        return iid > 0 && (includeNight || c.album !== 'night') && !ownedSet.has(iid) && !skipSet.has(iid);
+        if (!(iid > 0) || !(includeNight || c.album !== 'night') || ownedSet.has(iid) || skipSet.has(iid)) return false;
+        if (allowedSet && !allowedSet.has(iid)) return false;
+        if (!matchesStatFilterInPage(c)) return false;
+        return true;
       });
 
       // Step 1: Deposit any eligible 0-star unlocked missing card already in bag (free stats!)
@@ -772,6 +1094,8 @@ function buildDepositAndBuyCode({
       for (let i = 0; i < candidateList.length; i++) {
         const cand = candidateList[i];
         if (!cand || !cand.itemId || ownedSet.has(Number(cand.itemId)) || skipSet.has(Number(cand.itemId))) continue;
+        if (allowedSet && !allowedSet.has(Number(cand.itemId))) continue;
+        if (!matchesStatFilterInPage(cand)) continue;
         if (i > 0) await new Promise(r => setTimeout(r, 320));
         searchedCount++;
 
@@ -1192,14 +1516,24 @@ function createCardBookService({
       }
 
       const rt = runtimeByProfile.get(pid) || {};
+      const effFilter = resolveEffectiveFilter(store.settings, entry);
+      if (effFilter.filterMode === 'stats' && effFilter.selectedStats.length === 0) {
+        entry.lastAction = 'กรุณาเลือก Stat อย่างน้อย 1 อย่าง';
+        entry.lastError = '';
+        persist();
+        return { ok: true, action: 'no_stats_selected', missIds: [], message: entry.lastAction };
+      }
+
       const effectiveMaxPriceZeny = Math.round(
         (entry.maxPriceMillion !== null ? entry.maxPriceMillion : store.settings.maxPriceMillion) * 1000000
       );
       const bookStats = computeBookStats(entry.cachedBook, store.settings.includeNightAlbum);
       const pendingSkipIds = getAccountSkipItemIds(accKey, now);
-      const filteredMissing = pendingSkipIds.size > 0
-        ? bookStats.missingCards.filter(c => !pendingSkipIds.has(Number(c.itemId)))
-        : bookStats.missingCards;
+      const filteredMissing = bookStats.missingCards.filter(c => {
+        const iid = Number(c.itemId);
+        if (pendingSkipIds.size > 0 && pendingSkipIds.has(iid)) return false;
+        return cardMatchesStatFilter(c, effFilter.filterMode, effFilter.selectedStats);
+      });
       const priceMap = getPriceMap();
       const bagSkipSet = store.settings.depositExistingInBag ? (rt.bagCardIds || new Set()) : new Set();
       const candidates = selectCandidateCards(
@@ -1209,7 +1543,9 @@ function createCardBookService({
         entry.missCooldowns,
         now,
         MAX_CANDIDATES_PER_TICK,
-        bagSkipSet
+        bagSkipSet,
+        effFilter.filterMode,
+        effFilter.selectedStats
       );
 
       const evalRes = await evalProfilePort(
@@ -1219,6 +1555,9 @@ function createCardBookService({
           includeNightAlbum: store.settings.includeNightAlbum,
           candidates,
           skipItemIds: Array.from(pendingSkipIds),
+          allowedItemIds: filteredMissing.map(c => Number(c.itemId)),
+          filterMode: effFilter.filterMode,
+          selectedStats: effFilter.selectedStats,
           maxPriceZeny: effectiveMaxPriceZeny,
           reserveZeny: store.settings.reserveZeny
         }),
@@ -1335,6 +1674,9 @@ function createCardBookService({
           bonusText,
           message: entry.lastAction
         });
+      } else if (r.action === 'no_stats_selected') {
+        entry.lastAction = 'กรุณาเลือก Stat อย่างน้อย 1 อย่าง';
+        entry.lastError = '';
       } else if (r.action === 'insufficient_zeny') {
         entry.lastAction = 'เงิน Zeny หลังหักเงินสำรองไม่พอซื้อการ์ด';
         entry.lastError = '';
@@ -1342,7 +1684,11 @@ function createCardBookService({
         entry.lastAction = `ค้น ${r.searchedCount || 0} ใบ ไม่พบการ์ด 0 ดาวที่ราคา ≤ ${(effectiveMaxPriceZeny / 1000000).toFixed(2).replace(/\.?0+$/, '')}M`;
         entry.lastError = '';
       } else {
-        entry.lastAction = bookStats.missingCount === 0 ? 'สมุดการ์ดครบแล้ว!' : 'ไม่มีรายการที่พร้อมค้นหาในรอบนี้';
+        entry.lastAction = bookStats.missingCount === 0
+          ? 'สมุดการ์ดครบแล้ว!'
+          : (effFilter.filterMode === 'stats' && filteredMissing.length === 0
+            ? 'ไม่มีการ์ดที่ตรงเงื่อนไข Stat ซึ่งยังขาดในสมุด'
+            : 'ไม่มีรายการที่พร้อมค้นหาในรอบนี้');
         entry.lastError = '';
       }
 
@@ -1368,12 +1714,31 @@ function createCardBookService({
     const profiles = ((typeof loadProfiles === 'function' ? loadProfiles() : []) || []).filter(Boolean);
     const priceMap = getPriceMap();
     let totalCatalogCards = 0;
+    let gameCatalogCards = [];
     if (typeof getGameItems === 'function') {
       try {
         const gd = await getGameItems();
-        if (gd && Array.isArray(gd.cards)) totalCatalogCards = gd.cards.length;
+        if (gd && Array.isArray(gd.cards)) {
+          gameCatalogCards = gd.cards;
+          totalCatalogCards = gd.cards.length;
+        }
       } catch (_) {}
     }
+
+    // Prefer live scanned collection cards for stat group counts (fallback to game_items_cache cards)
+    let scannedCatalogCards = null;
+    for (const p of profiles) {
+      const e = store.profiles[String(p.id)];
+      if (e && e.cachedBook && Array.isArray(e.cachedBook.cards) && e.cachedBook.cards.length > 0) {
+        scannedCatalogCards = e.cachedBook.cards;
+        break;
+      }
+    }
+    const statGroupSource = scannedCatalogCards || gameCatalogCards;
+    const eligibleStatGroupSource = store.settings.includeNightAlbum
+      ? statGroupSource
+      : statGroupSource.filter(c => c && c.album !== 'night');
+    const statGroups = buildStatGroupsCatalog(eligibleStatGroupSource);
 
     const liveByPid = new Map();
     if (typeof queryProfileState === 'function') {
@@ -1412,14 +1777,26 @@ function createCardBookService({
 
       const effectiveMaxMillion = entry.maxPriceMillion !== null ? entry.maxPriceMillion : store.settings.maxPriceMillion;
       const effectiveMaxPriceZeny = Math.round(effectiveMaxMillion * 1000000);
+      const effFilter = resolveEffectiveFilter(store.settings, entry);
       const stats = entry.cachedBook
         ? computeBookStats(entry.cachedBook, store.settings.includeNightAlbum)
         : { registeredCount: 0, totalCards: totalCatalogCards, missingCount: totalCatalogCards, missingCards: [], earnedStats: [] };
 
       if (stats.totalCards > totalCatalogCards) totalCatalogCards = stats.totalCards;
 
+      const filteredMissingCards = stats.missingCards.filter(c =>
+        cardMatchesStatFilter(c, effFilter.filterMode, effFilter.selectedStats)
+      );
       const bagCardIds = rt.bagCardIds || new Set();
-      const preview = buildMissingPreview(stats.missingCards, priceMap, effectiveMaxPriceZeny, bagCardIds, MISSING_PREVIEW_LIMIT);
+      const preview = buildMissingPreview(
+        filteredMissingCards,
+        priceMap,
+        effectiveMaxPriceZeny,
+        bagCardIds,
+        MISSING_PREVIEW_LIMIT,
+        effFilter.filterMode,
+        effFilter.selectedStats
+      );
 
       return {
         profileId: pid,
@@ -1432,10 +1809,16 @@ function createCardBookService({
         enabled: Boolean(entry.enabled),
         maxPriceMillion: entry.maxPriceMillion,
         effectiveMaxPriceZeny,
+        filterMode: entry.filterMode,
+        selectedStats: entry.selectedStats,
+        effectiveFilterMode: effFilter.filterMode,
+        effectiveSelectedStats: effFilter.selectedStats,
         busy: Boolean(profileInFlight.has(pid) || rt.busy),
         registeredCount: stats.registeredCount,
         totalCards: stats.totalCards,
         missingCount: stats.missingCount,
+        unfilteredMissingCount: stats.missingCount,
+        filteredMissingCount: entry.cachedBook ? filteredMissingCards.length : 0,
         earnedStats: stats.earnedStats,
         missingPreview: preview.missingPreview,
         missingUnderLimitCount: preview.missingUnderLimitCount,
@@ -1453,6 +1836,7 @@ function createCardBookService({
     return {
       success: true,
       settings: sanitizeSettings(store.settings, DEFAULT_SETTINGS),
+      statGroups,
       summary: {
         enabledCount,
         onlineCount,
@@ -1513,7 +1897,31 @@ function createCardBookService({
       const targetId = String(body.profileId);
       const hasEnabled = body.enabled !== undefined;
       const hasMaxPrice = Object.prototype.hasOwnProperty.call(body, 'maxPriceMillion');
+      const hasFilterMode = Object.prototype.hasOwnProperty.call(body, 'filterMode');
+      const hasSelectedStats = Object.prototype.hasOwnProperty.call(body, 'selectedStats');
       const onlyOnline = Boolean(body.onlyOnline);
+
+      const applyTogglePatch = (entry) => {
+        if (hasEnabled) entry.enabled = Boolean(body.enabled);
+        if (hasMaxPrice) {
+          const raw = body.maxPriceMillion;
+          entry.maxPriceMillion = (raw === null || raw === '' || Number(raw) <= 0)
+            ? null
+            : roundMillion(clampNumber(raw, 0.01, 500, store.settings.maxPriceMillion));
+        }
+        if (hasFilterMode) {
+          const rawMode = body.filterMode;
+          entry.filterMode = (rawMode === null || rawMode === '') ? null : sanitizeOptionalFilterMode(rawMode);
+          if (entry.filterMode === null && !hasSelectedStats) {
+            entry.selectedStats = null;
+          }
+        }
+        if (hasSelectedStats) {
+          entry.selectedStats = body.selectedStats === null
+            ? null
+            : sanitizeSelectedStats(body.selectedStats, []);
+        }
+      };
 
       if (targetId === '*') {
         const profiles = (typeof loadProfiles === 'function' ? loadProfiles() : []) || [];
@@ -1531,24 +1939,10 @@ function createCardBookService({
             const isOn = live ? Boolean(live.online) : Boolean(p.debugPort);
             if (!isOn) continue;
           }
-          const entry = getOrCreateProfileEntry(p.id);
-          if (hasEnabled) entry.enabled = Boolean(body.enabled);
-          if (hasMaxPrice) {
-            const raw = body.maxPriceMillion;
-            entry.maxPriceMillion = (raw === null || raw === '' || Number(raw) <= 0)
-              ? null
-              : roundMillion(clampNumber(raw, 0.01, 500, store.settings.maxPriceMillion));
-          }
+          applyTogglePatch(getOrCreateProfileEntry(p.id));
         }
       } else {
-        const entry = getOrCreateProfileEntry(targetId);
-        if (hasEnabled) entry.enabled = Boolean(body.enabled);
-        if (hasMaxPrice) {
-          const raw = body.maxPriceMillion;
-          entry.maxPriceMillion = (raw === null || raw === '' || Number(raw) <= 0)
-            ? null
-            : roundMillion(clampNumber(raw, 0.01, 500, store.settings.maxPriceMillion));
-        }
+        applyTogglePatch(getOrCreateProfileEntry(targetId));
       }
       persist();
       sendJSON({ success: true, state: await buildState() });
@@ -1641,9 +2035,21 @@ function createCardBookService({
 module.exports = {
   createCardBookService,
   DEFAULT_SETTINGS,
+  BOOK_STAT_GROUPS,
+  STAT_LABELS_TH,
   sanitizeSettings,
   sanitizeProfileEntry,
+  sanitizeFilterMode,
+  sanitizeOptionalFilterMode,
+  sanitizeSelectedStats,
+  formatStatLabel,
   formatBonusText,
+  getCardBookBonuses,
+  statKeyMatchesSelector,
+  getMatchedStatGroups,
+  cardMatchesStatFilter,
+  resolveEffectiveFilter,
+  buildStatGroupsCatalog,
   computeBookStats,
   findBagEligibleCardSlots,
   pickBestCardListing,

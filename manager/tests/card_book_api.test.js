@@ -10,15 +10,22 @@ const { Readable } = require('node:stream');
 
 const {
   createCardBookService,
+  BOOK_STAT_GROUPS,
   sanitizeSettings,
+  sanitizeProfileEntry,
+  formatStatLabel,
   formatBonusText,
+  cardMatchesStatFilter,
+  resolveEffectiveFilter,
+  buildStatGroupsCatalog,
   computeBookStats,
   findBagEligibleCardSlots,
   pickBestCardListing,
   selectCandidateCards,
   buildMissingPreview,
   buildScanProfileCode,
-  buildDepositAndBuyCode
+  buildDepositAndBuyCode,
+  BUSY_FLAGS
 } = require('../card_book_api');
 
 function makeTempConfigFile() {
@@ -876,6 +883,279 @@ test('fix #4 & #5: same-account guard, pending card propagation, no double-count
     const p2After = await callRoute(service, 'POST', '/api/card-book/run-once', { profileId: 's2' });
     assert.equal(p2After.json.success, true);
     assert.equal(s2SawSkipIds, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Feature A: sanitizeSettings, sanitizeProfileEntry, and resolveEffectiveFilter handle filterMode & selectedStats', () => {
+  const s = sanitizeSettings({
+    filterMode: 'stats',
+    selectedStats: [' atk ', 'MATK', 'atk', '', 'cri', ...Array.from({ length: 50 }, (_, i) => `RAW_${i}`)]
+  });
+  assert.equal(s.filterMode, 'stats');
+  assert.equal(s.selectedStats.length, 40);
+  assert.deepEqual(s.selectedStats.slice(0, 3), ['ATK', 'MATK', 'CRI']);
+
+  const sDef = sanitizeSettings({ filterMode: 'bogus', selectedStats: 'invalid' });
+  assert.equal(sDef.filterMode, 'all');
+  assert.deepEqual(sDef.selectedStats, []);
+
+  const pInherit = sanitizeProfileEntry({});
+  assert.equal(pInherit.filterMode, null);
+  assert.equal(pInherit.selectedStats, null);
+  assert.deepEqual(resolveEffectiveFilter(s, pInherit), {
+    filterMode: 'stats',
+    selectedStats: s.selectedStats
+  });
+
+  const pAll = sanitizeProfileEntry({ filterMode: 'all', selectedStats: ['MATK'] });
+  assert.deepEqual(resolveEffectiveFilter(s, pAll), { filterMode: 'all', selectedStats: [] });
+
+  const pCustom = sanitizeProfileEntry({ filterMode: 'stats', selectedStats: ['matk', 'hp'] });
+  assert.deepEqual(resolveEffectiveFilter(s, pCustom), { filterMode: 'stats', selectedStats: ['MATK', 'HP'] });
+
+  const pEmpty = sanitizeProfileEntry({ filterMode: 'stats', selectedStats: [] });
+  assert.deepEqual(resolveEffectiveFilter(s, pEmpty), { filterMode: 'stats', selectedStats: [] });
+
+  const pFallbackStats = sanitizeProfileEntry({ filterMode: 'stats', selectedStats: null });
+  assert.deepEqual(resolveEffectiveFilter(s, pFallbackStats), {
+    filterMode: 'stats',
+    selectedStats: s.selectedStats
+  });
+});
+
+test('Feature A: BOOK_STAT_GROUPS, formatStatLabel, and cardMatchesStatFilter cover all 35 game keys & ignore equip attributes', () => {
+  const expectedIds = ['ATK', 'MATK', 'CRI', 'HP', 'SP', 'DEF', 'MDEF', 'HIT', 'FLEE', 'ASPD', 'STR', 'AGI', 'VIT', 'INT', 'DEX', 'LUK', 'DMG_RED', 'VS_BOSS', 'HEAL'];
+  assert.deepEqual(BOOK_STAT_GROUPS.map(g => g.id), expectedIds);
+  assert.ok(BUSY_FLAGS.includes('__isStoneBookBusy'));
+
+  // All 35 bonus keys from live game wiki-data (#145)
+  const keys35 = [
+    'MAXHP', 'MAGIC_ATTACK', 'MELEE_ATTACK', 'MELEE_DEFENSE', 'MAGIC_DEFENSE',
+    'FLEE', 'HIT', 'MAXSP', 'INT', 'VIT', 'CRI', 'AGI', 'MAXHP_PERCENT', 'LUK',
+    'DEX', 'STR', 'RANGE_DAMAGE_PERCENT', 'MATK_PERCENT', 'VS_BOSS', 'DAMAGE_REDUCTION',
+    'MAXSP_PERCENT', 'BLOCK_CHANCE', 'ATK_PERCENT', 'VS_SIZE_ALL', 'RESIST_ELEMENT_WATER',
+    'MELEE_DAMAGE_PERCENT', 'MAGIC_DAMAGE_PERCENT', 'RESIST_SIZE_SMALL', 'RESIST_SIZE_MEDIUM',
+    'RESIST_SIZE_LARGE', 'ATK_SPEED_PERCENT', 'RESIST_ELEMENT_NEUTRAL', 'POTION_HEAL_PERCENT',
+    'HEAL_POWER', 'FREEZE_RESIST'
+  ];
+  for (const k of keys35) {
+    assert.ok(formatStatLabel(k).length > 0);
+  }
+  assert.equal(formatStatLabel('MELEE_ATTACK'), 'ATK');
+  assert.equal(formatStatLabel('MAGIC_ATTACK'), 'MATK');
+  assert.equal(formatStatLabel('CRI'), 'CRIT');
+  assert.equal(formatStatLabel('MAXHP'), 'Max HP');
+  assert.equal(formatStatLabel('RESIST_ELEMENT_FIRE'), 'ลดดาเมจจากธาตุ FIRE %');
+  assert.equal(formatStatLabel('VS_RACE_UNDEAD'), 'ดาเมจใส่เผ่า UNDEAD %');
+
+  const atkCard = { itemId: 1, name: 'Hydra', bonus: [{ stat: 'MELEE_ATTACK', value: 3 }] };
+  const rangeCard = { itemId: 2, name: 'Thalassa', bonus: [{ stat: 'RANGE_DAMAGE_PERCENT', value: 5 }] };
+  const matkCard = { itemId: 3, name: 'Imp', bonus: [{ stat: 'MAGIC_ATTACK', value: 4 }] };
+  const criCard = { itemId: 4, name: 'Rabbit', bonus: [{ stat: 'CRI', value: 1 }] };
+  const hpCard = { itemId: 5, name: 'Cocoon', bonus: [{ stat: 'MAXHP', value: 30 }] };
+  const resistCard = { itemId: 6, name: 'Naga', bonus: [{ stat: 'RESIST_ELEMENT_WATER', value: 5 }] };
+  const bossCard = { itemId: 7, name: 'Ignirath', bonus: [{ stat: 'VS_BOSS', value: 4 }] };
+  const healCard = { itemId: 8, name: 'Dryad', bonus: [{ stat: 'POTION_HEAL_PERCENT', value: 2 }] };
+  const rawOnlyCard = { itemId: 9, name: 'Special', bonus: [{ stat: 'CUSTOM_XYZ', value: 7 }] };
+  // Card whose equip `attributes` has ATK, but album/bonus is ONLY DEF!
+  const equipTrapCard = { itemId: 10, name: 'Trap', bonus: [{ stat: 'MELEE_DEFENSE', value: 2 }], attributes: [{ type: 'MELEE_ATTACK', value: 50 }] };
+
+  assert.equal(cardMatchesStatFilter(atkCard, 'all', []), true);
+  assert.equal(cardMatchesStatFilter(atkCard, 'stats', []), false); // FAIL-CLOSED
+  assert.equal(cardMatchesStatFilter(atkCard, 'stats', ['ATK']), true);
+  assert.equal(cardMatchesStatFilter(rangeCard, 'stats', ['ATK']), true);
+  assert.equal(cardMatchesStatFilter(matkCard, 'stats', ['ATK']), false);
+  assert.equal(cardMatchesStatFilter(matkCard, 'stats', ['MATK']), true);
+  assert.equal(cardMatchesStatFilter(criCard, 'stats', ['CRI']), true);
+  assert.equal(cardMatchesStatFilter(hpCard, 'stats', ['HP']), true);
+  assert.equal(cardMatchesStatFilter(resistCard, 'stats', ['DMG_RED']), true);
+  assert.equal(cardMatchesStatFilter(bossCard, 'stats', ['VS_BOSS']), true);
+  assert.equal(cardMatchesStatFilter(healCard, 'stats', ['HEAL']), true);
+  assert.equal(cardMatchesStatFilter(rawOnlyCard, 'stats', ['CUSTOM_XYZ']), true);
+  assert.equal(cardMatchesStatFilter(rawOnlyCard, 'stats', ['ATK']), false);
+  assert.equal(cardMatchesStatFilter(equipTrapCard, 'stats', ['ATK']), false); // must ignore attributes!
+  assert.equal(cardMatchesStatFilter(equipTrapCard, 'stats', ['DEF']), true);
+
+  // `album` fallback from game_items_cache.json works when `bonus` is absent
+  const cacheCard = { id: 94001, name: 'Slime Card', album: [{ stat: 'LUK', value: 1 }] };
+  assert.equal(cardMatchesStatFilter(cacheCard, 'stats', ['LUK']), true);
+  assert.equal(cardMatchesStatFilter(cacheCard, 'stats', ['ATK']), false);
+
+  const catalog = buildStatGroupsCatalog([atkCard, rangeCard, matkCard, rawOnlyCard]);
+  assert.equal(catalog.find(g => g.id === 'ATK').count, 2);
+  assert.equal(catalog.find(g => g.id === 'MATK').count, 1);
+  assert.equal(catalog.find(g => g.id === 'HP').count, 0); // zero-count canonical groups preserved
+  assert.equal(catalog.find(g => g.id === 'CUSTOM_XYZ').count, 1);
+});
+
+test('Feature A: helpers filter bag deposit, candidates, and preview by active stat filter', () => {
+  const missing = [
+    { itemId: 101, name: 'ATK Card', bonus: [{ stat: 'MELEE_ATTACK', value: 3 }] },
+    { itemId: 102, name: 'MATK Card', bonus: [{ stat: 'MAGIC_ATTACK', value: 4 }] },
+    { itemId: 103, name: 'HP Card', bonus: [{ stat: 'MAXHP', value: 30 }] }
+  ];
+  const bag = [
+    { slot: 0, itemId: 101, qty: 1, stars: 0, locked: false },
+    { slot: 1, itemId: 102, qty: 1, stars: 0, locked: false }
+  ];
+  assert.deepEqual(findBagEligibleCardSlots(bag, missing, 'stats', ['MATK']).map(x => x.itemId), [102]);
+  assert.deepEqual(findBagEligibleCardSlots(bag, missing, 'stats', []), []);
+
+  const prices = {
+    101: { lowestPrice: 100000 },
+    102: { lowestPrice: 150000 },
+    103: { lowestPrice: 50000 }
+  };
+  assert.deepEqual(selectCandidateCards(missing, prices, 1000000, {}, Date.now(), 6, new Set(), 'stats', ['MATK', 'HP']).map(c => c.itemId), [103, 102]);
+  assert.deepEqual(selectCandidateCards(missing, prices, 1000000, {}, Date.now(), 6, new Set(), 'stats', []), []);
+
+  const prev = buildMissingPreview(missing, prices, 1000000, new Set([101]), 10, 'stats', ['MATK']);
+  assert.equal(prev.missingPreview.length, 1);
+  assert.equal(prev.missingPreview[0].itemId, 102);
+  assert.equal(prev.missingPreview[0].bonusText, 'MATK +4');
+  assert.deepEqual(prev.missingPreview[0].matchedGroups, ['MATK']);
+  assert.equal(prev.missingInBagCount, 0);
+  assert.equal(prev.missingUnderLimitCount, 1);
+});
+
+test('Feature A: in-page buildDepositAndBuyCode enforces stat filter, fail-closed empty stats, and __isStoneBookBusy guard', async () => {
+  const col = {
+    registered: [],
+    cards: [
+      { itemId: 94001, name: 'DEF Card', bonus: [{ stat: 'MELEE_DEFENSE', value: 2 }] },
+      { itemId: 94002, name: 'ATK Card', bonus: [{ stat: 'MELEE_ATTACK', value: 3 }] }
+    ],
+    sets: []
+  };
+
+  // 1. Stone Book busy flag blocks Card Book immediately
+  const envBusy = createFakeGameEnv({ collection: col, bagItems: [], zeny: 2000000 });
+  envBusy.sandbox.window.__isStoneBookBusy = true;
+  const rBusy = await envBusy.runEval(buildDepositAndBuyCode({
+    depositExistingInBag: true,
+    filterMode: 'all',
+    selectedStats: [],
+    candidates: [],
+    maxPriceZeny: 1000000,
+    reserveZeny: 0
+  }));
+  assert.equal(rBusy.ok, false);
+  assert.equal(rBusy.busy, true);
+  assert.equal(rBusy.reason, '__isStoneBookBusy');
+
+  // 2. Fail-closed: stats mode with 0 selected stats deposits NOTHING and searches NOTHING
+  const envEmpty = createFakeGameEnv({
+    collection: col,
+    bagItems: [{ slot: 0, itemId: 94001, name: 'DEF Card', qty: 1, stars: 0, locked: false }],
+    zeny: 2000000,
+    searchListingsByItemId: { 94002: [{ listingId: 5, item: { itemId: 94002, stars: 0 }, qty: 1, price: 200000, mine: false }] }
+  });
+  const rEmpty = await envEmpty.runEval(buildDepositAndBuyCode({
+    depositExistingInBag: true,
+    filterMode: 'stats',
+    selectedStats: [],
+    candidates: [col.cards[1]],
+    maxPriceZeny: 1000000,
+    reserveZeny: 0
+  }));
+  assert.equal(rEmpty.ok, true);
+  assert.equal(rEmpty.action, 'no_stats_selected');
+  assert.equal(envEmpty.events.sent.length, 0);
+
+  // 3. Bag has non-matching DEF card; filter is ATK -> must NOT deposit DEF card, SHOULD buy & deposit ATK card!
+  const envFilter = createFakeGameEnv({
+    collection: col,
+    bagItems: [{ slot: 0, itemId: 94001, name: 'DEF Card', qty: 1, stars: 0, locked: false }],
+    zeny: 2000000,
+    searchListingsByItemId: {
+      94002: [{ listingId: 9, item: { itemId: 94002, stars: 0 }, qty: 1, price: 250000, mine: false }]
+    },
+    onCollect: ({ pushItem }) => {
+      pushItem({ slot: 9, itemId: 94002, name: 'ATK Card', qty: 1, stars: 0, locked: false, bound: false });
+    }
+  });
+  const rFilter = await envFilter.runEval(buildDepositAndBuyCode({
+    depositExistingInBag: true,
+    filterMode: 'stats',
+    selectedStats: ['ATK'],
+    allowedItemIds: [94002],
+    candidates: [col.cards[0], col.cards[1]], // even ifDEF leaked into candidates, in-page filter rejects it!
+    maxPriceZeny: 1000000,
+    reserveZeny: 0
+  }));
+  assert.equal(rFilter.ok, true);
+  assert.equal(rFilter.action, 'bought_and_deposited');
+  assert.equal(rFilter.itemId, 94002);
+  assert.equal(envFilter.events.sent.some(e => e.type === 'collection_register' && e.payload.slot === 0), false);
+});
+
+test('Feature A: REST API exposes statGroups, per-profile filter overrides, clear via null, and fail-closed run-once', async () => {
+  const { dir, file } = makeTempConfigFile();
+  const profiles = [
+    { id: 'h1', name: 'Hunter', debugPort: 49921 },
+    { id: 'w1', name: 'Wizard', debugPort: 49922 }
+  ];
+  const col = {
+    registered: [],
+    cards: [
+      { itemId: 94001, name: 'Hydra Card', bonus: [{ stat: 'MELEE_ATTACK', value: 3 }] },
+      { itemId: 94002, name: 'Imp Card', bonus: [{ stat: 'MAGIC_ATTACK', value: 4 }] }
+    ],
+    sets: []
+  };
+  let lastEvalCodeByPort = {};
+  const service = createCardBookService({
+    loadProfiles: () => profiles,
+    evalProfilePort: async (port, code) => {
+      lastEvalCodeByPort[port] = code;
+      if (code.includes('__isCardBookBusy = true')) {
+        return { success: true, result: { ok: true, action: 'no_matching_listing', missIds: [], searchedCount: 1, zeny: 2000000, collection: col } };
+      }
+      return { success: true, result: { ok: true, charName: port === 49921 ? 'Hunter' : 'Wizard', zeny: 2000000, inGame: true, busy: [], collection: col, bagItems: [] } };
+    },
+    getCardPriceMap: () => ({ 94001: { lowestPrice: 200000 }, 94002: { lowestPrice: 200000 } }),
+    getGameItems: async () => ({ cards: [{ id: 94001, album: [{ stat: 'MELEE_ATTACK', value: 3 }] }] }),
+    isBusy: () => false,
+    configFile: file
+  });
+  try {
+    // Before scan: statGroups uses cache fallback with canonical zero-count groups preserved
+    const g0 = await callRoute(service, 'GET', '/api/card-book');
+    assert.ok(Array.isArray(g0.json.statGroups));
+    assert.equal(g0.json.statGroups.find(g => g.id === 'ATK').count, 1);
+
+    // Set global mode=stats, selectedStats=[] -> FAIL-CLOSED!
+    await callRoute(service, 'POST', '/api/card-book/scan-now', {});
+    const setEmpty = await callRoute(service, 'POST', '/api/card-book/settings', { filterMode: 'stats', selectedStats: [] });
+    assert.equal(setEmpty.json.settings.filterMode, 'stats');
+    assert.deepEqual(setEmpty.json.settings.selectedStats, []);
+
+    const h1FailClosed = await callRoute(service, 'POST', '/api/card-book/run-once', { profileId: 'h1' });
+    assert.equal(h1FailClosed.json.success, true);
+    assert.equal(h1FailClosed.json.result.action, 'no_stats_selected');
+    assert.match(h1FailClosed.json.result.message, /กรุณาเลือก Stat อย่างน้อย 1 อย่าง/);
+
+    // Override h1 -> ATK, w1 -> MATK
+    await callRoute(service, 'POST', '/api/card-book/toggle', { profileId: 'h1', filterMode: 'stats', selectedStats: ['ATK'] });
+    const tW = await callRoute(service, 'POST', '/api/card-book/toggle', { profileId: 'w1', filterMode: 'stats', selectedStats: ['MATK'] });
+    const hRow = tW.json.state.profiles.find(p => p.profileId === 'h1');
+    const wRow = tW.json.state.profiles.find(p => p.profileId === 'w1');
+    assert.equal(hRow.effectiveFilterMode, 'stats');
+    assert.deepEqual(hRow.effectiveSelectedStats, ['ATK']);
+    assert.equal(hRow.filteredMissingCount, 1);
+    assert.equal(hRow.unfilteredMissingCount, 2);
+    assert.deepEqual(hRow.missingPreview.map(c => c.itemId), [94001]);
+    assert.deepEqual(wRow.missingPreview.map(c => c.itemId), [94002]);
+
+    // Clear w1 override via filterMode: null -> inherits global empty stats (fail-closed, 0 filteredMissing)
+    const cleared = await callRoute(service, 'POST', '/api/card-book/toggle', { profileId: 'w1', filterMode: null });
+    const wCleared = cleared.json.state.profiles.find(p => p.profileId === 'w1');
+    assert.equal(wCleared.filterMode, null);
+    assert.equal(wCleared.selectedStats, null);
+    assert.equal(wCleared.effectiveFilterMode, 'stats');
+    assert.equal(wCleared.filteredMissingCount, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

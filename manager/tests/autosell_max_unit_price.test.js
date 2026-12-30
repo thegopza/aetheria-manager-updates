@@ -263,9 +263,23 @@ test('UI wiring, index.html cache-bust, and update_log.js Rule 2.1 compliance', 
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   assert.match(indexHtml, /inventory_market\.js\?v=4\.63\.29/);
   assert.match(indexHtml, /app\.js\?v=4\.63\.29/);
-  assert.match(indexHtml, /update_log\.js\?v=4\.63\.29/);
-
   const updateLog = fs.readFileSync(path.join(__dirname, '..', 'public', 'update_log.js'), 'utf8');
+  const latestVerMatch = updateLog.match(/version:\s*'v(\d+\.\d+\.\d+(?:\.\d+)?)'/);
+  assert.ok(latestVerMatch, 'UPDATE_LOGS[0] must define a version');
+  const htmlLogVerMatch = indexHtml.match(/update_log\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
+  assert.ok(htmlLogVerMatch, 'index.html must include cache-busted update_log.js');
+  assert.equal(htmlLogVerMatch[1], latestVerMatch[1], 'index.html update_log.js ?v= must match latest UPDATE_LOGS entry');
+  const cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number);
+    const pb = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  };
+  assert.ok(cmpVer(htmlLogVerMatch[1], '4.63.29') >= 0, 'update_log.js ?v= must be >= 4.63.29');
+
   const vStart = updateLog.indexOf("version: 'v4.63.29'");
   const vEnd = updateLog.indexOf("version: 'v4.63.28'");
   assert.ok(vStart > 0 && vEnd > vStart);

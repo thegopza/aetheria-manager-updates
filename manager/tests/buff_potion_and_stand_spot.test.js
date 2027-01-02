@@ -364,3 +364,170 @@ test('app.js captureSpotBtn and syncPotionBtn unwrap nested sendWebHudAction env
   await syncPotionBtn.onclick();
   assert.equal(toasts[toasts.length - 1].kind, 'success');
 });
+
+test('server.js update-ingame-auto-config fails closed without real auto.config and prefers live store getter', () => {
+  const code = buildActionCode('update-ingame-auto-config', {
+    type: 'update-ingame-auto-config',
+    config: { stayAlert: true }
+  });
+
+  // 1) Missing charData -> fail closed, no auto_set sent
+  const sent1 = [];
+  const r1 = vm.runInNewContext(code, makeSandbox({
+    getColyseusRoom: () => ({ send: (op, data) => sent1.push({ op, data }) })
+  }));
+  assert.equal(r1.success, false);
+  assert.equal(r1.sent, false);
+  assert.equal(r1.reason, 'auto_config_not_ready');
+  assert.equal(sent1.length, 0);
+
+  // 2) Empty auto.config {} -> fail closed, no auto_set sent
+  const sent2 = [];
+  const r2 = vm.runInNewContext(code, makeSandbox({
+    getColyseusRoom: () => ({ send: (op, data) => sent2.push({ op, data }) }),
+    getLiveCharacterData: () => ({ auto: { config: {} } })
+  }));
+  assert.equal(r2.success, false);
+  assert.equal(r2.sent, false);
+  assert.equal(r2.reason, 'auto_config_not_ready');
+  assert.equal(sent2.length, 0);
+
+  // 3) Prefers __pmLiveStoreGetters.character() over stale getLiveCharacterData / __latestCharacterData
+  const sent3 = [];
+  const r3 = vm.runInNewContext(code, makeSandbox({
+    getColyseusRoom: () => ({ send: (op, data) => sent3.push({ op, data }) }),
+    __pmLiveStoreGetters: {
+      character: () => ({ auto: { config: { hpPercent: 75, buffItems: [90301, 90302], basicAttack: true } } })
+    },
+    getLiveCharacterData: () => ({ auto: { config: { hpPercent: 40, buffItems: [90308], basicAttack: false } } }),
+    __latestCharacterData: { auto: { config: { hpPercent: 10, buffItems: [], basicAttack: false } } }
+  }));
+  assert.equal(r3.success, true);
+  assert.equal(r3.sent, true);
+  assert.equal(sent3.length, 1);
+  assert.equal(sent3[0].op, 'auto_set');
+  assert.equal(sent3[0].data.config.hpPercent, 75);
+  assert.deepEqual(Array.from(sent3[0].data.config.buffItems), [90301, 90302]);
+  assert.equal(sent3[0].data.config.stayAlert, true);
+});
+
+test('tower_carry.js setGameAutoState never sends empty config when auto.config is missing', () => {
+  const towerSrc = fs.readFileSync(path.join(MANAGER_DIR, 'tower_carry.js'), 'utf8');
+  const start = towerSrc.indexOf('function setGameAutoState(room, enabled, configPatch) {');
+  const end = towerSrc.indexOf('function getMissingDamageBuffs(', start);
+  assert.ok(start >= 0 && end > start, 'Expected setGameAutoState in tower_carry.js');
+  const fnSrc = towerSrc.slice(start, end);
+
+  const runCase = (overrides) => {
+    const sent = [];
+    const ctx = makeSandbox(Object.assign({
+      Date,
+      towerRuntime: { lastAutoSetAt: 0 }
+    }, overrides));
+    vm.runInNewContext(fnSrc, ctx);
+    const room = { send: (op, data) => sent.push({ op, data }) };
+    return { setGameAutoState: ctx.setGameAutoState, room, sent, ctx };
+  };
+
+  // 1) Missing charData + enabled: false + configPatch -> sends { enabled: false } ONLY (no config)
+  const c1 = runCase({});
+  const ok1 = c1.setGameAutoState(c1.room, false, { autoRevive: false, flyWing: false });
+  assert.equal(ok1, true);
+  assert.equal(c1.sent.length, 1);
+  assert.equal(c1.sent[0].op, 'auto_set');
+  assert.deepEqual(JSON.parse(JSON.stringify(c1.sent[0].data)), { enabled: false });
+  assert.equal('config' in c1.sent[0].data, false);
+
+  // 2) Empty auto.config {} + enabled: true + configPatch -> sends { enabled: true } ONLY (no config)
+  const c2 = runCase({ getLiveCharacterData: () => ({ auto: { config: {} } }) });
+  const ok2 = c2.setGameAutoState(c2.room, true, { huntRadiusTiles: 'all' });
+  assert.equal(ok2, true);
+  assert.equal(c2.sent.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(c2.sent[0].data)), { enabled: true });
+
+  // 3) Missing charData + no boolean enabled + configPatch -> sends nothing, returns false
+  const c3 = runCase({});
+  const ok3 = c3.setGameAutoState(c3.room, undefined, { huntRadiusTiles: 'all' });
+  assert.equal(ok3, false);
+  assert.equal(c3.sent.length, 0);
+
+  // 4) Real auto.config via __pmLiveStoreGetters.character() -> preserves existing fields & patches
+  const c4 = runCase({
+    __pmLiveStoreGetters: {
+      character: () => ({ auto: { config: { hpPercent: 80, buffItems: [90301, 90302], basicAttack: true } } })
+    },
+    getLiveCharacterData: () => ({ auto: { config: { hpPercent: 40, buffItems: [90308] } } })
+  });
+  const ok4 = c4.setGameAutoState(c4.room, true, { huntRadiusTiles: 'all' });
+  assert.equal(ok4, true);
+  assert.equal(c4.sent.length, 1);
+  assert.equal(c4.sent[0].data.enabled, true);
+  assert.equal(c4.sent[0].data.config.hpPercent, 80);
+  assert.deepEqual(Array.from(c4.sent[0].data.config.buffItems), [90301, 90302]);
+  assert.equal(c4.sent[0].data.config.huntRadiusTiles, 'all');
+});
+
+test('inventory_market_api.js syncLoyKrathongAutoBuffPotions caps at 12 and guards missing auto.config', () => {
+  const invSrc = fs.readFileSync(path.join(MANAGER_DIR, 'inventory_market_api.js'), 'utf8');
+  const start = invSrc.indexOf('window.syncLoyKrathongAutoBuffPotions = function () {');
+  const end = invSrc.indexOf('window.floatKrathongsAtPond = async function', start);
+  assert.ok(start >= 0 && end > start, 'Expected syncLoyKrathongAutoBuffPotions in inventory_market_api.js');
+  const fnSrc = invSrc.slice(start, end);
+
+  const runSync = (overrides) => {
+    const sent = [];
+    const ctx = makeSandbox(Object.assign({
+      Set,
+      EVENT_BUFF_POTIONS: [90992, 90993],
+      getActiveOpenGameRoom: () => ({ send: (op, data) => sent.push({ op, data }) }),
+      __halloweenExchangeConfig: { rules: { 90992: { autoUse: true } } }
+    }, overrides));
+    vm.runInNewContext(fnSrc, ctx);
+    const res = ctx.syncLoyKrathongAutoBuffPotions();
+    return { res, sent, ctx };
+  };
+
+  // 1) Missing auto.config -> returns false, sends nothing
+  const s1 = runSync({});
+  assert.equal(s1.res, false);
+  assert.equal(s1.sent.length, 0);
+
+  // 2) Empty auto.config {} -> returns false, sends nothing
+  const s2 = runSync({ getLiveCharacterData: () => ({ auto: { config: {} } }) });
+  assert.equal(s2.res, false);
+  assert.equal(s2.sent.length, 0);
+
+  // 3) Keeps up to 12 buffItems and preserves existing auto.config fields
+  const existing11 = [90301, 90302, 90303, 90304, 90305, 90306, 90307, 90308, 90309, 90310, 90311];
+  const s3 = runSync({
+    __pmLiveStoreGetters: {
+      character: () => ({ auto: { config: { hpPercent: 72, hpItems: [90001], buffItems: existing11 } } })
+    },
+    getLiveCharacterData: () => ({ auto: { config: { hpPercent: 40, buffItems: [90308] } } })
+  });
+  assert.equal(s3.res, true);
+  assert.equal(s3.sent.length, 1);
+  assert.equal(s3.sent[0].op, 'auto_set');
+  assert.equal(s3.sent[0].data.config.hpPercent, 72);
+  assert.deepEqual(Array.from(s3.sent[0].data.config.hpItems), [90001]);
+  assert.equal(s3.sent[0].data.config.buffItems.length, 12);
+  assert.deepEqual(Array.from(s3.sent[0].data.config.buffItems), [90992, ...existing11]);
+});
+
+test('update_log.js v4.63.34 matches index.html ?v= and obeys Rule 2.1 pure Thai', () => {
+  const htmlLogVerMatch = indexHtmlSrc.match(/update_log\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)/);
+  assert.ok(htmlLogVerMatch, 'index.html must include cache-busted update_log.js');
+  assert.equal(htmlLogVerMatch[1], '4.63.34', 'index.html update_log.js ?v= must be 4.63.34');
+
+  const latestVerMatch = updateLogSrc.match(/version:\s*'v(\d+\.\d+\.\d+(?:\.\d+)?)'/);
+  assert.ok(latestVerMatch, 'UPDATE_LOGS[0] must define a version');
+  assert.equal(latestVerMatch[1], '4.63.34', 'UPDATE_LOGS[0] must be v4.63.34');
+
+  const entryMatch = updateLogSrc.match(/version:\s*'v4\.63\.34'[\s\S]*?\n\s*\},/);
+  assert.ok(entryMatch, 'v4.63.34 entry must exist in update_log.js');
+  assert.doesNotMatch(
+    entryMatch[0],
+    /bot\.js|app\.js|server\.js|tower_carry|inventory_market|room\.send|localStorage|pelican_|auto_set|buffItems|slice\(|__pmLiveStoreGetters|__latestCharacterData|syncLoyKrathong|setGameAutoState|auto_config_not_ready|\.css|#[a-z0-9_-]+|\/api\//i,
+    'v4.63.34 update_log.js entry must not leak internal code/file/function/variable/packet names'
+  );
+});

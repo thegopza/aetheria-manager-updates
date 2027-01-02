@@ -1251,9 +1251,17 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
     try {
       const room = getActiveOpenGameRoom(false);
       if (!room) return false;
-      const charData = (typeof window.getLiveCharacterData === 'function') ? window.getLiveCharacterData() : (window.__latestCharacterData || null);
-      const currentConfig = (charData && charData.auto && charData.auto.config) ? charData.auto.config : null;
-      if (!currentConfig || typeof currentConfig !== 'object') return false;
+      let charData = null;
+      try {
+        if (window.__pmLiveStoreGetters && typeof window.__pmLiveStoreGetters.character === 'function') {
+          charData = window.__pmLiveStoreGetters.character() || null;
+        }
+      } catch (_) {}
+      if (!charData) {
+        charData = (typeof window.getLiveCharacterData === 'function') ? window.getLiveCharacterData() : (window.__latestCharacterData || null);
+      }
+      const curCfg = charData && charData.auto && charData.auto.config;
+      if (!curCfg || typeof curCfg !== 'object' || (!('hpPercent' in curCfg) && !('skills' in curCfg) && !('buffItems' in curCfg))) return false;
       const rules = (window.__halloweenExchangeConfig && window.__halloweenExchangeConfig.rules) || {};
       if (!window.__lkSyncedBuffSet) window.__lkSyncedBuffSet = new Set();
       const wantBuffs = EVENT_BUFF_POTIONS.filter(id => Boolean(rules[String(id)] && rules[String(id)].autoUse));
@@ -1261,15 +1269,15 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
       const disableBuffSet = new Set(
         EVENT_BUFF_POTIONS.filter(id => !(rules[String(id)] && rules[String(id)].autoUse) && window.__lkSyncedBuffSet.has(id))
       );
-      const curList = Array.isArray(currentConfig.buffItems)
-        ? currentConfig.buffItems.map(Number).filter(Number.isFinite)
+      const curList = Array.isArray(curCfg.buffItems)
+        ? curCfg.buffItems.map(Number).filter(Number.isFinite)
         : [];
       const kept = curList.filter(id => !disableBuffSet.has(id) && !wantBuffs.includes(id));
-      const nextBuffItems = Array.from(new Set([...wantBuffs, ...kept])).slice(0, 6);
+      const nextBuffItems = Array.from(new Set([...wantBuffs, ...kept])).slice(0, 12);
       disableBuffSet.forEach(id => window.__lkSyncedBuffSet.delete(id));
       const same = nextBuffItems.length === curList.length && nextBuffItems.every((v, idx) => v === curList[idx]);
       if (same) return false;
-      const baseNewConfig = Object.assign({}, currentConfig, { buffItems: nextBuffItems });
+      const baseNewConfig = Object.assign({}, curCfg, { buffItems: nextBuffItems });
       const newConfig = (typeof window.mergeInGameAutoConfigOverrides === 'function')
         ? window.mergeInGameAutoConfigOverrides(baseNewConfig)
         : baseNewConfig;

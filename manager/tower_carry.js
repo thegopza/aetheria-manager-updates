@@ -367,14 +367,31 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
     return found;
   }
   function setGameAutoState(room, enabled, configPatch) {
-    if (!room || typeof room.send !== 'function') return;
-    const live = typeof window.getLiveCharacterData === 'function' ? window.getLiveCharacterData() : window.__latestCharacterData;
-    const curCfg = (live && live.auto && live.auto.config) || {};
+    if (!room || typeof room.send !== 'function') return false;
+    let live = null;
+    try {
+      if (window.__pmLiveStoreGetters && typeof window.__pmLiveStoreGetters.character === 'function') {
+        live = window.__pmLiveStoreGetters.character() || null;
+      }
+    } catch (_) {}
+    if (!live) {
+      live = typeof window.getLiveCharacterData === 'function' ? window.getLiveCharacterData() : window.__latestCharacterData;
+    }
+    const curCfg = live && live.auto && live.auto.config;
+    const hasRealCfg = Boolean(curCfg && typeof curCfg === 'object' && (('hpPercent' in curCfg) || ('skills' in curCfg) || ('buffItems' in curCfg) || ('basicAttack' in curCfg)));
     const payload = {};
     if (typeof enabled === 'boolean') payload.enabled = enabled;
-    if (configPatch && typeof configPatch === 'object') payload.config = Object.assign({}, curCfg, configPatch);
+    if (configPatch && typeof configPatch === 'object') {
+      if (hasRealCfg) {
+        payload.config = Object.assign({}, curCfg, configPatch);
+      } else if (typeof enabled !== 'boolean') {
+        return false;
+      }
+    }
+    if (payload.enabled === undefined && payload.config === undefined) return false;
     room.send('auto_set', payload);
     towerRuntime.lastAutoSetAt = Date.now();
+    return true;
   }
   function getMissingDamageBuffs(damageName, desiredBuffSkills, learnedMap) {
     if (!damageName || !Array.isArray(desiredBuffSkills) || !desiredBuffSkills.length) return [];

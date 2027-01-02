@@ -2816,9 +2816,20 @@ function buildClientActionEvalCode(payload) {
         return window.applyInGameAutoCombatSettings(patch, true);
       }
       const room = (typeof window.getColyseusRoom === 'function') ? window.getColyseusRoom() : (window.__colyseusRoom || window.__gameRoom || null);
-      const charData = (typeof window.getLiveCharacterData === 'function') ? window.getLiveCharacterData() : (window.__latestCharacterData || null);
-      const currentConfig = (charData && charData.auto && charData.auto.config) ? charData.auto.config : {};
-      const nextConfig = Object.assign({}, currentConfig, window.__inGameAutoCombatConfig);
+      let charData = null;
+      try {
+        if (window.__pmLiveStoreGetters && typeof window.__pmLiveStoreGetters.character === 'function') {
+          charData = window.__pmLiveStoreGetters.character() || null;
+        }
+      } catch (e) {}
+      if (!charData) {
+        charData = (typeof window.getLiveCharacterData === 'function') ? window.getLiveCharacterData() : (window.__latestCharacterData || null);
+      }
+      const curCfg = charData && charData.auto && charData.auto.config;
+      if (!curCfg || typeof curCfg !== 'object' || (!('hpPercent' in curCfg) && !('skills' in curCfg) && !('buffItems' in curCfg) && !('basicAttack' in curCfg))) {
+        return { success: false, sent: false, reason: 'auto_config_not_ready', config: window.__inGameAutoCombatConfig };
+      }
+      const nextConfig = Object.assign({}, curCfg, window.__inGameAutoCombatConfig);
       let sent = false;
       if (room && typeof room.send === 'function') {
         try {

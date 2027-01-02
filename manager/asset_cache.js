@@ -69,10 +69,6 @@ const CDP_ASSET_FETCH_PATTERNS = [
   '*://aetheria-online.in.th/assets/*.css*',
   '*://*.aetheria-online.in.th/assets/*.json*',
   '*://aetheria-online.in.th/assets/*.json*',
-  '*://*.aetheria-online.in.th/maps/*.json*',
-  '*://aetheria-online.in.th/maps/*.json*',
-  '*://*.aetheria-online.in.th/data/*.json*',
-  '*://aetheria-online.in.th/data/*.json*',
   '*://cdnjs.cloudflare.com/ajax/libs/*.js*',
   '*://*.aetheria-online.in.th/*.png*',
   '*://*.aetheria-online.in.th/*.webp*',
@@ -156,7 +152,8 @@ function isCacheableAssetUrl(rawUrl) {
     return lowerPath.startsWith('/assets/') && /-[a-z0-9_]{6,}\.(js|css)$/i.test(lowerPath);
   }
   if (ext === '.json') {
-    return lowerPath.startsWith('/assets/') || lowerPath.startsWith('/maps/') || lowerPath.startsWith('/data/');
+    // Only cache content-hashed JSON bundles under /assets/ (never cache unhashed /maps/*.json or /data/*.json)
+    return lowerPath.startsWith('/assets/') && /-[a-z0-9_]{6,}\.json$/i.test(lowerPath);
   }
   return true;
 }

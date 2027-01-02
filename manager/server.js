@@ -1337,7 +1337,7 @@ const LIVE_STATE_EVAL = `(() => {
   } catch (e) {}
   try {
     const hasHud = Boolean(document.querySelector('.hud, .hud-status, .hud-name'));
-    const charPanel = document.querySelector('.panel.char-select, .char-select');
+    const charPanel = document.querySelector('.panel.char-select, .char-select, .nx-roster, .login.nx-roster');
     const loginQueue = document.querySelector('.login-queue, .panel.reconnecting');
     const loginForm = document.querySelector('form.login-form, .login-card, .login-panel');
     const charCards = Array.from(document.querySelectorAll('.char-card:not(.empty):not(.pending-delete)')).filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
@@ -1376,20 +1376,41 @@ const LIVE_STATE_EVAL = `(() => {
     } else if (charPanel) {
       try {
         const selCard = charPanel.querySelector('.char-card.selected:not(.empty)') || charCards[0] || null;
-        if (selCard) {
-          const cName = String(selCard.querySelector('.char-name')?.innerText || '').trim();
-          const cSub = String(selCard.querySelector('.char-sub')?.innerText || '').trim();
-          const cMap = String(selCard.querySelector('.char-map')?.innerText || '').trim();
+        const previewEl = charPanel.querySelector('.nx-now') || document.querySelector('.nx-now');
+        if (selCard || previewEl) {
+          const readElText = (el) => el ? String(el.innerText || el.textContent || '').trim() : '';
+          const cName = readElText(selCard && (selCard.querySelector('.char-name') || selCard.querySelector('b')))
+            || readElText(previewEl && previewEl.querySelector('b'));
+          const cardSmalls = selCard
+            ? Array.from(selCard.querySelectorAll('small:not(.char-deleting)')).map(readElText).filter(Boolean)
+            : [];
+          const previewSpans = previewEl
+            ? Array.from(previewEl.querySelectorAll('p span')).map(readElText).filter(Boolean)
+            : [];
+          const previewClass = readElText(previewEl && previewEl.querySelector('p strong'));
+          const previewMeta = readElText(previewEl && previewEl.querySelector('p'));
+          const cSub = readElText(selCard && selCard.querySelector('.char-sub'))
+            || cardSmalls.find(t => /(?:Lv\\.?|เลเวล)\\s*\\d+/i.test(t))
+            || previewMeta;
+          const mapCandidates = [
+            readElText(selCard && selCard.querySelector('.char-map')),
+            ...previewSpans.filter(t => !/(?:Lv\\.?|เลเวล)\\s*\\d+/i.test(t)),
+            ...cardSmalls.filter(t => !/(?:Lv\\.?|เลเวล)\\s*\\d+/i.test(t))
+          ].filter(Boolean);
+          const cMap = mapCandidates[0] || '';
           if (cName && !s.charName) s.charName = cName;
-          if (cSub && (!s.charClass || s.charClass === 'Novice')) {
-            const clsM = cSub.split('·')[0]?.trim();
-            if (clsM) s.charClass = clsM;
+          if (!s.charClass || s.charClass === 'Novice') {
+            const clsM = previewClass || (cSub ? cSub.split('·')[0]?.trim() : '');
+            if (clsM && !/^(?:Lv\\.?|เลเวล)\\s*\\d+/i.test(clsM)) s.charClass = clsM;
           }
-          if (cSub && s.baseLv == null) {
-            const lvM = cSub.match(/(?:Lv\\.?|เลเวล)\\s*(\\d+)/i);
+          if (s.baseLv == null) {
+            const lvSrc = cSub || previewMeta || '';
+            const lvM = lvSrc.match(/(?:Lv\\.?|เลเวล)\\s*(\\d+)/i);
             if (lvM) s.baseLv = Number(lvM[1]);
           }
-          if (cMap && /คุก|เรือนจำ|prison|jail/i.test(cMap) && !/คุกใต้ดิน/i.test(cMap)) {
+          const jailText = mapCandidates.find(t => /คุก|เรือนจำ|prison|jail/i.test(t) && !/คุกใต้ดิน/i.test(t))
+            || (cMap && /คุก|เรือนจำ|prison|jail/i.test(cMap) && !/คุกใต้ดิน/i.test(cMap) ? cMap : '');
+          if (jailText) {
             s.charSelectInJail = true;
             s.map = 'คุก';
           }
@@ -1808,7 +1829,7 @@ const LIVE_STATE_EVAL = `(() => {
       };
     } else {
       s.humanCheck = null;
-      const inJailNow = /คุก|jail|prison/i.test(String(s.map || ''));
+      const inJailNow = !/คุกใต้ดิน/i.test(String(s.map || '')) && /คุก|เรือนจำ|\\bprison\\b|\\bjail\\b/i.test(String(s.map || ''));
       if (window.__lastHumanCheckSolved && window.__lastHumanCheckSolved.verified !== 'wrong' && Date.now() - (window.__lastHumanCheckSolved.timestamp || 0) < 30000) {
         if (inJailNow) {
           const lastS = window.__lastHumanCheckSolved;
@@ -1894,7 +1915,7 @@ const LIVE_STATE_EVAL = `(() => {
       const curMeta = /ตอบผิดได้อีก\\s*\\d+/.test(rawMetaQ) ? rawMetaQ : ((fallbackQ.match(/[^\\n]*ตอบผิดได้อีก\\s*\\d+[^\\n]*/)?.[0] || '').trim() || rawMetaQ);
       const curTriesMatch = curMeta.match(/ตอบผิดได้อีก\\s*(\\d+)/);
       const curTriesLeft = curTriesMatch ? Number(curTriesMatch[1]) : null;
-      const inJailNowQ = /คุก|jail|prison/i.test(String(s.map || ''));
+      const inJailNowQ = !/คุกใต้ดิน/i.test(String(s.map || '')) && /คุก|เรือนจำ|\\bprison\\b|\\bjail\\b/i.test(String(s.map || ''));
       for (const att of window.__pmWrongHumanCheckQueue) {
         if (!att) continue;
         const triesBefore = att.triesLeftBefore != null
@@ -3505,7 +3526,7 @@ async function ensureClientConsolidationItemHelpers(port, cfg = null) {
 
     const closeStorageAndDialogs = () => {
       try {
-        document.querySelectorAll('.storage-window .win-close, .npc-dialog .win-close').forEach(b => { try { b.click(); } catch (e) {} });
+        document.querySelectorAll('.storage-window:not(.binder-window) .win-close, .npc-dialog .win-close').forEach(b => { try { b.click(); } catch (e) {} });
       } catch (e) {}
       if (typeof window.closeShopUI === 'function') { try { window.closeShopUI(); } catch (e) {} }
       if (typeof window.sendNpcClose === 'function') { try { window.sendNpcClose(); } catch (e) {} }
@@ -3679,13 +3700,18 @@ async function ensureClientConsolidationItemHelpers(port, cfg = null) {
         const room = tradeRoom();
         if (room && !document.querySelector('.shop-window')) {
           let shopNpc = null;
+          let fallbackN2 = null;
           if (room.state && room.state.npcs && typeof room.state.npcs.forEach === 'function') {
             room.state.npcs.forEach((n, k) => {
-              if (!shopNpc && n && (k === 'n2' || /Shopkeeper|Bor|ร้านค้า/i.test(n.name || ''))) {
+              if (!n) return;
+              if (!shopNpc && (Number(n.npcId) === 101 || /Shopkeeper|Bor|Lumi|Sahra|ร้านค้า/i.test(n.name || ''))) {
                 shopNpc = { key: k, x: Number(n.x), y: Number(n.y) };
+              } else if (!fallbackN2 && k === 'n2') {
+                fallbackN2 = { key: k, x: Number(n.x), y: Number(n.y) };
               }
             });
           }
+          if (!shopNpc && fallbackN2) shopNpc = fallbackN2;
           if (shopNpc && Number.isFinite(shopNpc.x) && Number.isFinite(shopNpc.y)) {
             const walkStart = Date.now();
             let lastSend = 0;
@@ -4512,8 +4538,10 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
   for (const s of senderProfiles) activeConsolidationProfiles.set(s.id, taskId);
   syncConsolidationGlobalState();
 
+  const wasBotRunningById = new Map();
+  const restarted = new Set();
+
   try {
-    // Ensure all involved clients have up-to-date stash/consolidation item & trade helpers
     await Promise.all([receiverProfile, ...senderProfiles].map(p =>
       ensureClientConsolidationItemHelpers(p.debugPort, {
         ...savedItemCfg,
@@ -4634,7 +4662,8 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
     const involvedProfiles = [receiverProfile, ...senderProfiles];
     await Promise.all(involvedProfiles.map(async (p) => {
       if (isTaskAborted()) return;
-      await evalProfilePort(p.debugPort, `(() => {
+      const stopRes = await evalProfilePort(p.debugPort, `(() => {
+        const wasBotRunning = Boolean(window.__isBotRunning || window.__autoLoopEnabled);
         window.__consolidationAborted = false;
         window.__isConsolidating = true;
         window.__consolidationPending = true;
@@ -4670,8 +4699,13 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
         const loopCheckbox = document.getElementById('p-auto-loop');
         if (loopCheckbox) loopCheckbox.checked = false;
         if (typeof updateMasterBotUI === 'function') updateMasterBotUI();
-        return { success: true };
+        return { success: true, wasBotRunning };
       })()`, 6000);
+      if (stopRes && stopRes.result && typeof stopRes.result.wasBotRunning === 'boolean') {
+        wasBotRunningById.set(p.id, stopRes.result.wasBotRunning);
+      } else if (!wasBotRunningById.has(p.id)) {
+        wasBotRunningById.set(p.id, Boolean(p.liveState && (p.liveState.isBotRunning || p.liveState.autoLoop)));
+      }
     }));
     logTask(`🛑 สั่งหยุดบอทครบ ${involvedProfiles.length} จอเรียบร้อย`, 'info');
     await new Promise(r => setTimeout(r, 450));
@@ -4873,7 +4907,6 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
     task.receiverName = receiverCharName;
 
     const SENDER_SLOTS = 2;
-    const restarted = new Set();
     const queue = [];
     for (const s of senderProfiles) {
       const live = await queryClientState(s.debugPort);
@@ -4898,7 +4931,7 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
       queue.push(s);
     }
     const startBotJs = `(() => {
-      window.__consolidationAborted = true; window.__isConsolidating = false; window.__consolidationPending = false; window.__isWalkingToMap = false; window.__isNavigating = false;
+      window.__consolidationAborted = true; window.__isConsolidating = false; window.__consolidationPending = false; window.__consolidationReceiverMode = false; window.__senderTradeBusy = false; window.__isWalkingToMap = false; window.__isNavigating = false;
       if (typeof window.restoreKeptFarmMap === 'function') window.restoreKeptFarmMap();
       window.__autoLoopEnabled = true; window.__isBotRunning = true;
       try { localStorage.setItem('pelican_auto_loop', 'true'); localStorage.setItem('pelican_bot_running', 'true'); } catch(e){}
@@ -5008,9 +5041,9 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
       const rPosRes = await evalProfilePort(receiverProfile.debugPort, `(() => {
         const r = typeof window.getGameRoom === 'function' ? window.getGameRoom() : null;
         const me = r && r.state && r.state.players && r.state.players.get ? r.state.players.get(r.sessionId) : null;
-        return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 1664, y: 1968 };
+        return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 3864, y: 4749 };
       })()`, 4000);
-      const recvPos = (rPosRes && rPosRes.result && Number.isFinite(rPosRes.result.x)) ? rPosRes.result : { x: 1664, y: 1968 };
+      const recvPos = (rPosRes && rPosRes.result && Number.isFinite(rPosRes.result.x)) ? rPosRes.result : { x: 3864, y: 4749 };
       // Quick prefetch walk (max 9s) so we never hang 45s on stale coordinates before our turn
       await evalProfilePort(s.debugPort, `(async () => {
         if (typeof window.closeShopUI === 'function') window.closeShopUI();
@@ -5091,9 +5124,9 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
         if (typeof window.sendNpcClose === 'function') window.sendNpcClose();
         const r = typeof window.getGameRoom === 'function' ? window.getGameRoom() : null;
         const me = r && r.state && r.state.players && r.state.players.get ? r.state.players.get(r.sessionId) : null;
-        return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 1664, y: 1968 };
+        return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 3864, y: 4749 };
       })()`, 4000);
-      const recvPos = (rPosRes && rPosRes.result && Number.isFinite(rPosRes.result.x)) ? rPosRes.result : { x: 1664, y: 1968 };
+      const recvPos = (rPosRes && rPosRes.result && Number.isFinite(rPosRes.result.x)) ? rPosRes.result : { x: 3864, y: 4749 };
 
       const walkRes = await evalProfilePort(s.debugPort, `(async () => {
         if (typeof window.closeShopUI === 'function') window.closeShopUI();
@@ -5475,11 +5508,35 @@ async function runConsolidationWorkflow(receiverProfileId, senderProfileIds, kee
       } catch (e) {}
     }
     const involvedProfiles = [receiverProfile, ...senderProfiles];
-    for (const p of involvedProfiles) {
+    await Promise.all(involvedProfiles.map(async (p) => {
+      if (!p || !p.debugPort) return;
+      const shouldResume = Boolean(wasBotRunningById.get(p.id) && !restarted.has(p.id));
       try {
-        evalProfilePort(p.debugPort, `(() => { window.__isConsolidating = false; window.__consolidationPending = false; if (typeof window.restoreKeptFarmMap === 'function') window.restoreKeptFarmMap(); })()`);
-      } catch(e) {}
-    }
+        await evalProfilePort(p.debugPort, `(() => {
+          window.__consolidationAborted = true;
+          window.__isConsolidating = false;
+          window.__consolidationPending = false;
+          window.__consolidationReceiverMode = false;
+          window.__senderTradeBusy = false;
+          window.__consolidationExpectedSender = null;
+          window.__isWalkingToMap = false;
+          window.__isNavigating = false;
+          if (typeof window.stopReceiverTradeWatcher === 'function') { try { window.stopReceiverTradeWatcher(); } catch (_) {} }
+          if (typeof window.restoreKeptFarmMap === 'function') window.restoreKeptFarmMap();
+          if (${shouldResume ? 'true' : 'false'}) {
+            window.__autoLoopEnabled = true;
+            window.__isBotRunning = true;
+            try { localStorage.setItem('pelican_auto_loop', 'true'); localStorage.setItem('pelican_bot_running', 'true'); } catch (_) {}
+            const cb = document.getElementById('p-auto-loop');
+            if (cb) cb.checked = true;
+            if (typeof window.startMasterBot === 'function') window.startMasterBot();
+            else if (typeof window.startBot === 'function') window.startBot();
+            if (typeof updateMasterBotUI === 'function') updateMasterBotUI();
+          }
+          return { success: true, resumed: ${shouldResume ? 'true' : 'false'} };
+        })()`, 5000);
+      } catch (e) {}
+    }));
     const summaryIdx = consolidationState.ipGroupSummaries.findIndex(x => x.ip === receiverIpKey);
     const summaryEntry = {
       ip: receiverIpKey,

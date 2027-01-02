@@ -29,7 +29,10 @@ const EXP_MODES = ['individual', 'even-share'];
 const LOOT_MODES = ['personal', 'round-robin', 'leader'];
 const BUSY_FLAGS = ['__isNavigating', '__isWalkingToMap', '__isShopping', '__isRecovering', '__isConsolidating',
   '__isChangingJob', '__isAutoSellingNow', '__isManualSelling', '__isStoring', '__isGearRefining',
-  '__isMarketScanning', '__isWeightScrollBusy', '__isCheckingPostSellChannel', '__pendingPostSellChannelCheck'];
+  '__isMarketScanning', '__isWeightScrollBusy', '__isCheckingPostSellChannel', '__pendingPostSellChannelCheck',
+  '__consolidationPending', '__consolidationReceiverMode', '__isCardBookBusy', '__isStoneBookBusy',
+  '__isTicketBuying', '__isHalloweenExchanging', '__isUsingEventItems', '__isHumanizing',
+  '__unexpectedTownWaiting', '__towerCarryActive', '__planMarketBuyInFlight', '__isRentingCompanion'];
 
 const TIMING = {
   tickMs: 4500,
@@ -299,7 +302,7 @@ const ACTIONS = {
 
 // ---------------------------------------------------------------- pure helpers (unit-tested)
 function isCityMapName(m) {
-  return /เมืองหลวง|โซลเฮเวน|ตลาดคาราวาน/.test(String(m || ''));
+  return /เมืองหลวง|โซลเฮเวน|ตลาดคาราวาน|crystal_hall|นครหลวงรูน|ท่าเรือรูน|เมืองฟ้าเอเธเรีย|soulhaven/i.test(String(m || ''));
 }
 
 function isPriestClass(cls) {
@@ -953,7 +956,6 @@ function createPartyService(opts) {
     else if (L.mapName && !isCityMapName(L.mapName)) leaderMap = L.mapName;
     else if (L.keptFarmMap && !isCityMapName(L.keptFarmMap)) leaderMap = L.keptFarmMap;
     else if (rt.lastLeaderFarmMap && !isCityMapName(rt.lastLeaderFarmMap)) leaderMap = rt.lastLeaderFarmMap;
-    else leaderMap = L.targetMap || L.mapName;
     if (leaderMap && !isCityMapName(leaderMap)) rt.lastLeaderFarmMap = leaderMap;
 
     let anchorId = party.leaderId;
@@ -1054,7 +1056,7 @@ function createPartyService(opts) {
           ? S.busy.filter(f => f !== '__isNavigating' && f !== '__isWalkingToMap')
           : [];
         if (nonNavBusy.length) continue;
-        const wrongTarget = Boolean(leaderMap && S.targetMap !== leaderMap && !isCityMapName(S.targetMap));
+        const wrongTarget = Boolean(leaderMap && !isCityMapName(leaderMap) && S.targetMap !== leaderMap && !isCityMapName(S.targetMap));
         if (!wrongTarget && S.busy && S.busy.length) continue;
         const wrongCurrentMap = Boolean(
           leaderMap &&
@@ -1153,9 +1155,9 @@ function createPartyService(opts) {
         priestName: priest ? priest.name : null,
         isAnchorPriest: Boolean(priest && String(priest.id) === String(id)),
         followMode: effMode,
-        forcedMap: (party.syncMap && id !== party.leaderId && !planBlocked(S)) ? leaderMap : null,
-        partyMapId: (anchorSnap && anchorSnap.mapId) || rt.settledMapId || null,
-        partyMapName: leaderMap || (anchorSnap && anchorSnap.mapName) || null,
+        forcedMap: (party.syncMap && id !== party.leaderId && !planBlocked(S) && leaderMap && !isCityMapName(leaderMap)) ? leaderMap : null,
+        partyMapId: (anchorSnap && !isCityMapName(anchorSnap.mapName) && anchorSnap.mapId) || rt.settledMapId || null,
+        partyMapName: leaderMap || (anchorSnap && !isCityMapName(anchorSnap.mapName) ? anchorSnap.mapName : null),
         settledChannel: (rt.settledMapId && (!anchorSnap || rt.settledMapId === anchorSnap.mapId) && typeof rt.settledChannel === 'number') ? rt.settledChannel : null,
         lastPartyChannelSwitchAt: rt.lastPostSellFollowAt || rt.settledChannelAt || 0,
         ownPartyCountByCh,
@@ -1734,4 +1736,4 @@ function createPartyService(opts) {
   return { handleRoute, tick, start, stop, view, _parties: () => parties, _states: () => states };
 }
 
-module.exports = { createPartyService, pickCandidates, channelTarget, assignedIds, sanitizeParty, normalizeFollowMode, sanitizeFollowModes, findPartyPriest, resolveFollowTarget, normalizeStates, READ_JS, ACTIONS, MAX_MEMBERS };
+module.exports = { createPartyService, pickCandidates, channelTarget, assignedIds, sanitizeParty, normalizeFollowMode, sanitizeFollowModes, findPartyPriest, resolveFollowTarget, normalizeStates, isCityMapName, BUSY_FLAGS, READ_JS, ACTIONS, MAX_MEMBERS };

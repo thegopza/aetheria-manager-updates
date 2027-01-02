@@ -925,6 +925,8 @@ const WITCH_HAZEL_ITEMS = [
   }
 ];
 
+const KRATHONG_LOOP_VER = 7;
+
 const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
   window.WITCH_HAZEL_ITEMS = ${JSON.stringify(WITCH_HAZEL_ITEMS)};
   const CFG_KEY = 'pelican_halloween_cfg';
@@ -973,6 +975,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
     try { saved = JSON.parse(localStorage.getItem(CFG_KEY) || 'null'); } catch (_) {}
     window.__halloweenExchangeConfig = {
       enabled: (saved && typeof saved.enabled === 'boolean') ? saved.enabled : false,
+      eventEnded: Boolean(saved && saved.eventEnded),
       autoOpenKrathongBox: (saved && typeof saved.autoOpenKrathongBox === 'boolean') ? saved.autoOpenKrathongBox : false,
       rules: (saved && saved.rules && typeof saved.rules === 'object') ? saved.rules : {},
       quotaState: (saved && saved.quotaState && typeof saved.quotaState === 'object') ? saved.quotaState : {}
@@ -1662,7 +1665,8 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
     });
     return {
       success: true,
-      enabled: cfg.enabled !== false,
+      enabled: cfg.enabled !== false && !cfg.eventEnded && !window.__halloweenEventEnded,
+      eventEnded: Boolean(window.__halloweenEventEnded || cfg.eventEnded),
       autoOpenKrathongBox: Boolean(cfg.autoOpenKrathongBox),
       exchanging: !!(window.__isHalloweenExchanging || window.__isUsingEventItems),
       candy,
@@ -1686,9 +1690,37 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
       }
     };
   };
+  const clearHalloweenTownNeed = () => {
+    window.__planJobChangeHoldUntil = 0;
+    window.__krathongChannelSpreadDoneThisTrip = false;
+    window.__krathongTripApprovedAt = 0;
+    if (typeof window.doneTown === 'function') {
+      try { window.doneTown('halloween'); } catch (_) {}
+    }
+    try {
+      const pid = window.__pmProfileId;
+      const keys = pid ? ['pelican_' + pid + '__town_needs', 'pelican_town_needs'] : ['pelican_town_needs'];
+      for (const k of keys) {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const next = parsed.filter(x => x !== 'halloween');
+          if (next.length !== parsed.length) localStorage.setItem(k, JSON.stringify(next));
+        } else if (parsed && typeof parsed === 'object' && Object.prototype.hasOwnProperty.call(parsed, 'halloween')) {
+          delete parsed.halloween;
+          localStorage.setItem(k, JSON.stringify(parsed));
+        }
+      }
+    } catch (_) {}
+  };
   window.runHalloweenExchangeStep = async function (manual = false, targetItemId = null) {
     if (window.__isHalloweenExchanging || window.__isUsingEventItems) {
       return { success: false, busy: true, message: 'กำลังดำเนินการแลก/เปิดใช้ของกิจกรรมลอยกระทงอยู่...' };
+    }
+    if (!manual && (window.__halloweenEventEnded || (window.__halloweenExchangeConfig && window.__halloweenExchangeConfig.eventEnded))) {
+      clearHalloweenTownNeed();
+      return false;
     }
     if (!manual && (window.__halloweenNextTryAt || 0) > Date.now()) return false;
     const isBusyForAutoHalloween = () => !manual && (
@@ -1736,9 +1768,15 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const isCap = typeof window.isInCapital === 'function'
       ? window.isInCapital()
-      : /เมืองหลวง|โซลเฮเวน|capital/i.test((typeof window.getCurrentMapName === 'function' ? window.getCurrentMapName() : '') || (room.state && room.state.mapId) || '');
+      : /เมืองหลวง|โซลเฮเวน|capital|crystal_hall|soulhaven/i.test((typeof window.getCurrentMapName === 'function' ? window.getCurrentMapName() : '') || (room.state && room.state.mapId) || '');
     if (isBusyForAutoHalloween()) return false;
     if (!isCap) {
+      // NPC 243 (Nang Noppamas) was removed in Aetheria 2.0: never auto-spam town trips for obsolete Loy Krathong configs.
+      if (!manual && !window.__pmAllowObsoleteKrathongAutoTrip && !cfg.eventActive) {
+        clearHalloweenTownNeed();
+        window.__halloweenNextTryAt = Date.now() + 60 * 60 * 1000;
+        return false;
+      }
       if (!manual && typeof window.checkKrathongWaveGate === 'function') {
         const gate = window.checkKrathongWaveGate(false);
         if (gate && !gate.allowed) {
@@ -1750,7 +1788,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
       }
       window.__krathongChannelSpreadDoneThisTrip = false;
       const farm = window.__targetFarmMap || '';
-      if (farm && !/เมืองหลวง|โซลเฮเวน/.test(farm)) {
+      if (farm && !/เมืองหลวง|โซลเฮเวน|crystal_hall|soulhaven/i.test(farm)) {
         try { localStorage.setItem('pelican_job_return_map', farm); } catch (_) {}
       }
       window.__halloweenLastLog = candidates.length
@@ -1783,17 +1821,13 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
           room = getActiveOpenGameRoom(manual) || room;
         }
         if (shouldAbortMidStep()) {
-          window.__planJobChangeHoldUntil = 0;
-          if (typeof window.doneTown === 'function') window.doneTown('halloween');
+          clearHalloweenTownNeed();
           return false;
         }
         const useRes = await window.runLoyKrathongAutoUseInBag(true);
         window.__halloweenNextTryAt = Date.now() + 8000;
-        window.__planJobChangeHoldUntil = 0;
-        window.__krathongChannelSpreadDoneThisTrip = false;
-        window.__krathongTripApprovedAt = 0;
+        clearHalloweenTownNeed();
         if (!shouldAbortMidStep() && typeof window.restoreFarmMapAfterJobChange === 'function') window.restoreFarmMapAfterJobChange('halloween');
-        else if (typeof window.doneTown === 'function') window.doneTown('halloween');
         return { success: true, exchanged: [], summary: (useRes && useRes.summary) || 'ลอยกระทงเรียบร้อยแล้ว', status: window.getHalloweenExchangeStatus() };
       } finally {
         window.__isHalloweenExchanging = false;
@@ -1810,8 +1844,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
         room = getActiveOpenGameRoom(manual) || room;
       }
       if (shouldAbortMidStep()) {
-        window.__planJobChangeHoldUntil = 0;
-        if (typeof window.doneTown === 'function') window.doneTown('halloween');
+        clearHalloweenTownNeed();
         return false;
       }
       let witchKey = null;
@@ -1829,13 +1862,14 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
         window.__halloweenNextTryAt = Date.now() + 365 * 86400000;
         if (window.__halloweenExchangeConfig) {
           window.__halloweenExchangeConfig.enabled = false;
+          window.__halloweenExchangeConfig.eventEnded = true;
           window.saveHalloweenExchangeConfig();
         }
-        window.__planJobChangeHoldUntil = 0;
-        window.__krathongChannelSpreadDoneThisTrip = false;
-        window.__krathongTripApprovedAt = 0;
-        if (typeof window.restoreFarmMapAfterJobChange === 'function') window.restoreFarmMapAfterJobChange('halloween');
-        return { success: false, error: 'ไม่พบ NPC นางนพมาศ (Nang Noppamas) ในเมืองหลวง (ปิดระบบแลกอัตโนมัติ)' };
+        clearHalloweenTownNeed();
+        if (typeof window.restoreFarmMapAfterJobChange === 'function') {
+          try { window.restoreFarmMapAfterJobChange('halloween'); } catch (_) {}
+        }
+        return { success: false, eventEnded: true, error: 'ไม่พบ NPC นางนพมาศ (Nang Noppamas) ในเมืองหลวง (ปิดระบบแลกอัตโนมัติ)' };
       }
       window.syncHalloweenWhitelist();
       const closeAll = () => {
@@ -1865,8 +1899,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
         }
       }
       if (shouldAbortMidStep()) {
-        window.__planJobChangeHoldUntil = 0;
-        if (typeof window.doneTown === 'function') window.doneTown('halloween');
+        clearHalloweenTownNeed();
         return false;
       }
       let netDlg = null, netShop = null;
@@ -1889,8 +1922,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
           dlg = document.querySelector('.npc-dialog:not(.guide-talk)');
         }
         if (shouldAbortMidStep()) {
-          window.__planJobChangeHoldUntil = 0;
-          if (typeof window.doneTown === 'function') window.doneTown('halloween');
+          clearHalloweenTownNeed();
           return false;
         }
         if ((dlg || netDlg) && !shopObj) {
@@ -1907,17 +1939,30 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
         }
       }
       if (shouldAbortMidStep()) {
-        window.__planJobChangeHoldUntil = 0;
-        if (typeof window.doneTown === 'function') window.doneTown('halloween');
+        clearHalloweenTownNeed();
         return false;
       }
       if (!shopObj) {
         closeAll();
-        window.__planJobChangeHoldUntil = 0;
-        if (typeof window.doneTown === 'function') window.doneTown('halloween');
-        window.__halloweenNextTryAt = Date.now() + 15000;
-        return { success: false, error: 'เปิดหน้าต่างแลกของนางนพมาศ (Nang Noppamas) ไม่สำเร็จ (กำลังเดินไปหา NPC)' };
+        clearHalloweenTownNeed();
+        window.__halloweenShopFailCount = (Number(window.__halloweenShopFailCount) || 0) + 1;
+        if (window.__halloweenShopFailCount >= 3) {
+          window.__halloweenEventEnded = true;
+          window.__halloweenNextTryAt = Date.now() + 365 * 86400000;
+          if (window.__halloweenExchangeConfig) {
+            window.__halloweenExchangeConfig.enabled = false;
+            window.__halloweenExchangeConfig.eventEnded = true;
+            window.saveHalloweenExchangeConfig();
+          }
+        } else {
+          window.__halloweenNextTryAt = Date.now() + 60000;
+        }
+        if (!shouldAbortMidStep() && typeof window.restoreFarmMapAfterJobChange === 'function') {
+          try { window.restoreFarmMapAfterJobChange('halloween'); } catch (_) {}
+        }
+        return { success: false, error: 'เปิดหน้าต่างแลกของนางนพมาศ (Nang Noppamas) ไม่สำเร็จ' };
       }
+      window.__halloweenShopFailCount = 0;
       window.updateHalloweenQuotaFromShop(shopObj);
       const fresh = window.getHalloweenExchangeStatus();
       let remCandy = fresh.candy;
@@ -1961,11 +2006,8 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
           await window.runLoyKrathongAutoUseInBag(false);
         }
         window.__halloweenLastLog = '⏭️ โควต้าของที่เลือกเต็มแล้ววันนี้ — เดินทางกลับแมพฟาร์ม';
-        window.__planJobChangeHoldUntil = 0;
-        window.__krathongChannelSpreadDoneThisTrip = false;
-        window.__krathongTripApprovedAt = 0;
+        clearHalloweenTownNeed();
         if (!shouldAbortMidStep() && typeof window.restoreFarmMapAfterJobChange === 'function') window.restoreFarmMapAfterJobChange('halloween');
-        else if (typeof window.doneTown === 'function') window.doneTown('halloween');
         return { success: false, error: 'โควต้าของที่เลือกเต็มแล้ว หรือเทียนดอกบัว/Zeny ไม่พอแลกตามจำนวนขั้นต่ำที่ตั้งไว้' };
       }
       netShop = null;
@@ -1987,11 +2029,8 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
         window.__halloweenLastLog = '✅ แลกและใช้งานสำเร็จ: ' + exchangedSummary.join(' · ');
       }
       window.__halloweenNextTryAt = Date.now() + 8000;
-      window.__planJobChangeHoldUntil = 0;
-      window.__krathongChannelSpreadDoneThisTrip = false;
-      window.__krathongTripApprovedAt = 0;
+      clearHalloweenTownNeed();
       if (!shouldAbortMidStep() && typeof window.restoreFarmMapAfterJobChange === 'function') window.restoreFarmMapAfterJobChange('halloween');
-      else if (typeof window.doneTown === 'function') window.doneTown('halloween');
       return { success: true, exchanged: lines, summary: exchangedSummary.join(' · '), status: window.getHalloweenExchangeStatus() };
     } finally {
       if (typeof unsubDlg === 'function') { try { unsubDlg(); } catch (_) {} }
@@ -1999,11 +2038,13 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
       window.__isHalloweenExchanging = false;
     }
   };
-  if (!window.__pmHalloweenLoopId || window.__pmHalloweenLoopVer !== 7) {
+  if (!window.__pmHalloweenLoopId || window.__pmHalloweenLoopVer !== ${KRATHONG_LOOP_VER}) {
     if (window.__pmHalloweenLoopId) { try { clearInterval(window.__pmHalloweenLoopId); } catch (_) {} }
-    window.__pmHalloweenLoopVer = 7;
-    window.__halloweenEventEnded = false;
-    if ((window.__halloweenNextTryAt || 0) > Date.now() + 86400000) window.__halloweenNextTryAt = 0;
+    window.__pmHalloweenLoopVer = ${KRATHONG_LOOP_VER};
+    if (typeof window.__halloweenEventEnded !== 'boolean') {
+      window.__halloweenEventEnded = Boolean(window.__halloweenExchangeConfig && window.__halloweenExchangeConfig.eventEnded);
+    }
+    if (!window.__halloweenEventEnded && (window.__halloweenNextTryAt || 0) > Date.now() + 86400000) window.__halloweenNextTryAt = 0;
     window.__pmHalloweenLoopId = setInterval(async () => {
       try {
         const liveShop = window.readLiveWitchShopState && window.readLiveWitchShopState();
@@ -2012,7 +2053,7 @@ const HALLOWEEN_RUNTIME_INSTALL_JS = `(() => {
           if (typeof window.runLoyKrathongAutoUseInBag === 'function') {
             await window.runLoyKrathongAutoUseInBag(false);
           }
-          if (window.__isBotRunning && !window.__isUsingEventItems && !window.__isShopping && !window.__isStoring) {
+          if (window.__isBotRunning && !window.__halloweenEventEnded && !(window.__halloweenExchangeConfig && window.__halloweenExchangeConfig.eventEnded) && !window.__isUsingEventItems && !window.__isShopping && !window.__isStoring) {
             await window.runHalloweenExchangeStep(false);
           }
         }
@@ -3546,7 +3587,7 @@ function ensureKrathongRuntimeBackgroundSync(loadProfiles, evalProfilePort) {
         try {
           const checkRes = await evalProfilePort(p.debugPort, `({ ver: window.__pmHalloweenLoopVer, slot: window.__pmKrathongSlotIndex })`, 1500);
           const cur = checkRes && checkRes.result;
-          if (!cur || cur.ver !== 6 || cur.slot !== i) {
+          if (!cur || cur.ver !== KRATHONG_LOOP_VER || cur.slot !== i) {
             await evalProfilePort(p.debugPort, buildHalloweenReadCode(i, profiles.length), 2800);
           }
         } catch (_) {}
@@ -4044,7 +4085,7 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
               autoOpenKrathongBox: Boolean(st.autoOpenKrathongBox),
               rules: clientRules
             });
-          } else if ((store.enabled || store.autoOpenKrathongBox || hasGlobalRules) && !clientHasRules) {
+          } else if ((store.enabled || store.autoOpenKrathongBox || hasGlobalRules) && !clientHasRules && !st.eventEnded) {
             const syncRes = await evalProfilePort(p.debugPort, buildHalloweenSaveCode(store), 2800);
             if (syncRes && syncRes.result && syncRes.result.success) st = syncRes.result;
           }
@@ -4582,6 +4623,10 @@ async function handleInventoryMarketRoute(req, res, pathname, ctx) {
 module.exports = {
   handleInventoryMarketRoute,
   WITCH_HAZEL_ITEMS,
+  KRATHONG_LOOP_VER,
+  HALLOWEEN_RUNTIME_INSTALL_JS,
+  buildHalloweenReadCode,
+  ensureKrathongRuntimeBackgroundSync,
   loadGlobalMarketSettings,
   buildMarketGlobalRuntimeSnippet,
   sanitizeAutoSellConfig,

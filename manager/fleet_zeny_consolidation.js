@@ -239,6 +239,7 @@ function buildIpGroupsForMachine(machineKey, profiles, cfg, masterReceiverKey, c
         charName: effectiveStage1Receiver.charName,
         zeny: effectiveStage1Receiver.zeny,
         isRunning: effectiveStage1Receiver.isRunning,
+        isBotRunning: Boolean(effectiveStage1Receiver.isBotRunning),
         hasPremium: effectiveStage1Receiver.hasPremium
       } : null,
       receiverCandidates: g.premiumProfiles.map(p => ({
@@ -562,6 +563,7 @@ function createFleetZenyConsolidationService(deps = {}) {
     window.__isConsolidating = false;
     window.__consolidationPending = false;
     window.__consolidationReceiverMode = false;
+    window.__senderTradeBusy = false;
     window.__isWalkingToMap = false;
     window.__isNavigating = false;
     if (typeof window.restoreKeptFarmMap === 'function') window.restoreKeptFarmMap();
@@ -581,8 +583,10 @@ function createFleetZenyConsolidationService(deps = {}) {
     window.__isConsolidating = false;
     window.__consolidationPending = false;
     window.__consolidationReceiverMode = false;
+    window.__senderTradeBusy = false;
     window.__consolidationExpectedSender = null;
     if (typeof window.stopReceiverTradeWatcher === 'function') { try { window.stopReceiverTradeWatcher(); } catch (_) {} }
+    if (typeof window.restoreKeptFarmMap === 'function') { try { window.restoreKeptFarmMap(); } catch (_) {} }
     return { success: true };
   })()`;
 
@@ -616,7 +620,7 @@ function createFleetZenyConsolidationService(deps = {}) {
     return { hard, soft, reconnecting };
   })()`;
 
-  async function waitForProfileReadyAndHome(p, maxHomeWaitMs = 180000, epoch) {
+  async function waitForProfileReadyAndHome(p, maxHomeWaitMs = 180000, epoch, prepState = null) {
     const checkBusy = async () => {
       const r = await evalProfilePort(p.debugPort, BUSY_CHECK_JS, 4500);
       return (r && r.success && r.result && typeof r.result === "object")
@@ -652,8 +656,13 @@ function createFleetZenyConsolidationService(deps = {}) {
 
     const liveBefore = await queryClientState(p.debugPort).catch(() => null);
     const wasBotRunning = Boolean(liveBefore && (liveBefore.isBotRunning || liveBefore.autoLoop));
+    if (prepState) prepState.wasBotRunning = wasBotRunning;
+    const lockedBefore = actorLockedProfiles.get(p.id);
+    if (lockedBefore) lockedBefore.wasBotRunning = wasBotRunning;
 
     await evalProfilePort(p.debugPort, STOP_BOT_JS, 6000);
+    if (prepState) prepState.stoppedBot = true;
+    if (lockedBefore) lockedBefore.stoppedBot = true;
     await sleep(350);
 
     const triggerWing = () => evalProfilePort(p.debugPort, `(() => {
@@ -675,6 +684,8 @@ function createFleetZenyConsolidationService(deps = {}) {
 
     const chBeforeRes = await evalProfilePort(p.debugPort, `window.getCurrentChannel ? window.getCurrentChannel() : null`, 4500);
     const homeChannel = (chBeforeRes && typeof chBeforeRes.result === "number") ? chBeforeRes.result : null;
+    if (prepState) prepState.homeChannel = homeChannel;
+    if (lockedBefore) lockedBefore.homeChannel = homeChannel;
 
     let homeRes = await evalProfilePort(p.debugPort, `(() => {
       window.__consolidationAborted = false;
@@ -703,10 +714,12 @@ function createFleetZenyConsolidationService(deps = {}) {
       const profileId = String(payload.profileId || "").trim();
       const p = findOnlineProfileOrThrow(profileId);
       const lockId = acquireActorLock(p, "ตัวหลักรับเงินรวมทุกเครื่อง");
+      const prepState = { wasBotRunning: false, stoppedBot: false, homeChannel: null };
+      actorLockedProfiles.set(p.id, { lockId, wasBotRunning: false, stoppedBot: false, homeChannel: null, channel: null, isMaster: true });
       try {
         await ensureClientConsolidationItemHelpers(p.debugPort, { tradeOnConsolidate: false, items: [] }).catch(() => {});
         setStep("เตรียมตัวหลักและวาร์ปกลับเมืองหลวงโซลเฮเวน...");
-        const { wasBotRunning, homeChannel } = await waitForProfileReadyAndHome(p, 210000, epoch);
+        const { wasBotRunning, homeChannel } = await waitForProfileReadyAndHome(p, 210000, epoch, prepState);
         if (epoch !== actorAbortEpoch) throw new Error("ถูกยกเลิกโดยผู้ใช้");
 
         setStep("ตัวหลักกำลังค้นหา Channel คนน้อยสุด...");
@@ -753,13 +766,13 @@ function createFleetZenyConsolidationService(deps = {}) {
         const posRes = await evalProfilePort(p.debugPort, `(() => {
           const r = typeof window.getGameRoom === 'function' ? window.getGameRoom() : null;
           const me = r && r.state && r.state.players && r.state.players.get ? r.state.players.get(r.sessionId) : null;
-          return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 1664, y: 1968 };
+          return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 3864, y: 4749 };
         })()`, 4500);
         const live = await queryClientState(p.debugPort).catch(() => null);
         const charName = String(live?.charName || p.lastCharName || p.name || "");
-        const pos = (posRes && posRes.result && Number.isFinite(posRes.result.x)) ? posRes.result : { x: 1664, y: 1968 };
+        const pos = (posRes && posRes.result && Number.isFinite(posRes.result.x)) ? posRes.result : { x: 3864, y: 4749 };
 
-        actorLockedProfiles.set(p.id, { lockId, wasBotRunning, homeChannel, channel: targetChannel, isMaster: true });
+        actorLockedProfiles.set(p.id, { lockId, wasBotRunning, stoppedBot: true, homeChannel, channel: targetChannel, isMaster: true });
         return {
           ok: true,
           profileId: p.id,
@@ -771,7 +784,11 @@ function createFleetZenyConsolidationService(deps = {}) {
           zeny: live && typeof live.zeny === "number" ? live.zeny : 0
         };
       } catch (err) {
+        const shouldResume = Boolean(prepState.wasBotRunning && prepState.stoppedBot);
         releaseActorLock(profileId);
+        if (p && p.debugPort) {
+          await evalProfilePort(p.debugPort, shouldResume ? START_BOT_JS : CLEAR_FLAGS_JS, 5000).catch(() => {});
+        }
         throw err;
       }
     }
@@ -809,13 +826,13 @@ function createFleetZenyConsolidationService(deps = {}) {
         evalProfilePort(p.debugPort, `(() => {
           const r = typeof window.getGameRoom === 'function' ? window.getGameRoom() : null;
           const me = r && r.state && r.state.players && r.state.players.get ? r.state.players.get(r.sessionId) : null;
-          return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 1664, y: 1968 };
+          return me && Number.isFinite(me.x) && Number.isFinite(me.y) ? { x: Math.round(me.x), y: Math.round(me.y) } : { x: 3864, y: 4749 };
         })()`, 4500)
       ]);
       return {
         ok: true,
         channel: (chRes && typeof chRes.result === "number" && chRes.result > 0) ? chRes.result : targetChannel,
-        pos: (posRes && posRes.result && Number.isFinite(posRes.result.x)) ? posRes.result : { x: 1664, y: 1968 }
+        pos: (posRes && posRes.result && Number.isFinite(posRes.result.x)) ? posRes.result : { x: 3864, y: 4749 }
       };
     }
 
@@ -848,15 +865,17 @@ function createFleetZenyConsolidationService(deps = {}) {
       const profileId = String(payload.profileId || "").trim();
       const p = findOnlineProfileOrThrow(profileId);
       const lockId = acquireActorLock(p, "ตัวส่งเงินข้ามเครื่อง");
+      const prepState = { wasBotRunning: false, stoppedBot: false, homeChannel: null };
+      actorLockedProfiles.set(p.id, { lockId, wasBotRunning: false, stoppedBot: false, homeChannel: null, channel: null });
       try {
         await ensureClientConsolidationItemHelpers(p.debugPort, { tradeOnConsolidate: false, items: [] }).catch(() => {});
         setStep(`หยุดบอทและวาร์ป ${p.name} กลับเมืองหลวง...`);
-        const { wasBotRunning, homeChannel } = await waitForProfileReadyAndHome(p, 180000, epoch);
+        const { wasBotRunning, homeChannel } = await waitForProfileReadyAndHome(p, 180000, epoch, prepState);
         if (epoch !== actorAbortEpoch) throw new Error("ถูกยกเลิกโดยผู้ใช้");
 
         const targetChannel = Number(payload.targetChannel) || null;
         const receiverCharName = String(payload.receiverCharName || "").trim();
-        const receiverPos = (payload.receiverPos && Number.isFinite(payload.receiverPos.x)) ? payload.receiverPos : { x: 1664, y: 1968 };
+        const receiverPos = (payload.receiverPos && Number.isFinite(payload.receiverPos.x)) ? payload.receiverPos : { x: 3864, y: 4749 };
 
         if (targetChannel && targetChannel > 0) {
           setStep(`ย้าย ${p.name} ไป CH ${targetChannel}...`);
@@ -898,10 +917,14 @@ function createFleetZenyConsolidationService(deps = {}) {
         const charName = String(live?.charName || p.lastCharName || p.name || "");
         const zeny = live && typeof live.zeny === "number" ? Math.max(0, Math.floor(live.zeny)) : 0;
 
-        actorLockedProfiles.set(p.id, { lockId, wasBotRunning, homeChannel, channel: currentChannel });
+        actorLockedProfiles.set(p.id, { lockId, wasBotRunning, stoppedBot: true, homeChannel, channel: currentChannel });
         return { ok: true, profileId: p.id, charName, zeny, homeChannel, currentChannel, wasBotRunning };
       } catch (err) {
+        const shouldResume = Boolean(prepState.wasBotRunning && prepState.stoppedBot);
         releaseActorLock(profileId);
+        if (p && p.debugPort) {
+          await evalProfilePort(p.debugPort, shouldResume ? START_BOT_JS : CLEAR_FLAGS_JS, 5000).catch(() => {});
+        }
         throw err;
       }
     }
@@ -910,7 +933,7 @@ function createFleetZenyConsolidationService(deps = {}) {
       const profileId = String(payload.profileId || "").trim();
       const targetChannel = Number(payload.targetChannel) || null;
       const receiverCharName = String(payload.receiverCharName || "").trim();
-      const receiverPos = (payload.receiverPos && Number.isFinite(payload.receiverPos.x)) ? payload.receiverPos : { x: 1664, y: 1968 };
+      const receiverPos = (payload.receiverPos && Number.isFinite(payload.receiverPos.x)) ? payload.receiverPos : { x: 3864, y: 4749 };
       const p = findOnlineProfileOrThrow(profileId);
 
       await evalProfilePort(p.debugPort, `window.ensureInCapital ? window.ensureInCapital(40000) : { success: true }`, 45000);
@@ -1015,7 +1038,10 @@ function createFleetZenyConsolidationService(deps = {}) {
 
     if (action === "release_actor") {
       const profileId = String(payload.profileId || "").trim();
-      const resumeBot = Boolean(payload.resumeBot);
+      const lockedInfo = actorLockedProfiles.get(profileId) || null;
+      const resumeBot = (payload.resumeBot !== undefined && payload.resumeBot !== null)
+        ? Boolean(payload.resumeBot)
+        : Boolean(lockedInfo && lockedInfo.wasBotRunning);
       const restoreChannel = Number(payload.restoreChannel) || null;
       const currentChannel = Number(payload.currentChannel) || null;
       const profiles = typeof loadProfiles === "function" ? loadProfiles() : [];
@@ -1076,15 +1102,16 @@ function createFleetZenyConsolidationService(deps = {}) {
 
   async function abortAllLocalActorJobs() {
     actorAbortEpoch++;
-    const lockedIds = Array.from(actorLockedProfiles.keys());
+    const lockedEntries = Array.from(actorLockedProfiles.entries());
     const profiles = typeof loadProfiles === "function" ? loadProfiles() : [];
-    for (const pid of lockedIds) {
+    await Promise.all(lockedEntries.map(async ([pid, info]) => {
       const p = profiles.find(x => x.id === pid);
       releaseActorLock(pid);
       if (p && p.debugPort) {
-        evalProfilePort(p.debugPort, CLEAR_FLAGS_JS, 3500).catch(() => {});
+        const shouldResume = Boolean(info && info.wasBotRunning && info.stoppedBot);
+        await evalProfilePort(p.debugPort, shouldResume ? START_BOT_JS : CLEAR_FLAGS_JS, 4500).catch(() => {});
       }
-    }
+    }));
     if (activeConsolidationProfiles) {
       for (const [pid, tid] of Array.from(activeConsolidationProfiles.entries())) {
         if (String(tid).startsWith("fleet_actor_")) {
@@ -1099,7 +1126,7 @@ function createFleetZenyConsolidationService(deps = {}) {
         job.finishedAt = Date.now();
       }
     }
-    return { abortedCount: lockedIds.length };
+    return { abortedCount: lockedEntries.length };
   }
 
   // =========================================================================
@@ -1425,7 +1452,8 @@ function createFleetZenyConsolidationService(deps = {}) {
             charName: String(p.charName || p.liveState?.charName || p.lastCharName || p.name || ""),
             zeny: computeProfileZeny(p),
             ip: getProfileIpFromObject(p),
-            isMain: Boolean(p.isMain)
+            isMain: Boolean(p.isMain),
+            isBotRunning: Boolean(p.isBotRunning || p.liveState?.isBotRunning)
           }))
       }))
       .filter(m => m.candidates.length > 0);
@@ -1500,20 +1528,11 @@ function createFleetZenyConsolidationService(deps = {}) {
       "info"
     );
 
-    const masterPrep = await callMachineActorJob(masterInfo.machineKey, "prepare_master_receiver", {
-      profileId: masterInfo.id,
-      reservedChannels: []
-    }, 240000);
-
-    let masterChannel = masterPrep.channel || 1;
-    let masterPos = masterPrep.pos || { x: 1664, y: 1968 };
-    const masterCharName = masterPrep.charName || masterInfo.charName;
-    const masterWasBotRunning = Boolean(masterPrep.wasBotRunning);
-
-    addOrchestratorLog(
-      `📍 ตัวหลัก [${masterCharName}] พร้อมรับเงินที่เมืองหลวง CH ${masterChannel} (${senderList.length} จอคิวโอน)`,
-      "success"
-    );
+    let masterPrep = null;
+    let masterChannel = 1;
+    let masterPos = { x: 3864, y: 4749 };
+    let masterCharName = masterInfo.charName;
+    let masterWasBotRunning = Boolean(masterInfo.isBotRunning);
 
     const prepMap = new Map();
     const startPrep = (s) => {
@@ -1523,7 +1542,7 @@ function createFleetZenyConsolidationService(deps = {}) {
         targetChannel: masterChannel,
         receiverCharName: masterCharName,
         receiverPos: masterPos
-      }, 220000).catch(err => ({ ok: false, error: err?.message || String(err) })));
+      }, 220000).catch(err => ({ ok: false, error: err?.message || String(err), wasBotRunning: Boolean(s.isBotRunning) })));
     };
 
     const SENDER_SLOTS = 2;
@@ -1531,6 +1550,23 @@ function createFleetZenyConsolidationService(deps = {}) {
     let totalMoved = 0;
 
     try {
+      masterPrep = await callMachineActorJob(masterInfo.machineKey, "prepare_master_receiver", {
+        profileId: masterInfo.id,
+        reservedChannels: []
+      }, 240000);
+
+      masterChannel = masterPrep.channel || 1;
+      masterPos = masterPrep.pos || { x: 3864, y: 4749 };
+      masterCharName = masterPrep.charName || masterInfo.charName;
+      masterWasBotRunning = typeof masterPrep.wasBotRunning === "boolean"
+        ? masterPrep.wasBotRunning
+        : Boolean(masterInfo.isBotRunning);
+
+      addOrchestratorLog(
+        `📍 ตัวหลัก [${masterCharName}] พร้อมรับเงินที่เมืองหลวง CH ${masterChannel} (${senderList.length} จอคิวโอน)`,
+        "success"
+      );
+
       senderList.slice(0, SENDER_SLOTS).forEach(startPrep);
 
       for (let i = 0; i < senderList.length; i++) {
@@ -1547,9 +1583,12 @@ function createFleetZenyConsolidationService(deps = {}) {
 
         if (!prep || !prep.ok) {
           addOrchestratorLog(`⚠️ ข้าม [${sender.charName}]: ${(prep && prep.error) || "เตรียมตัวไม่สำเร็จ"}`, "error");
+          const shouldResumeSender = (prep && typeof prep.wasBotRunning === "boolean")
+            ? prep.wasBotRunning
+            : Boolean(sender.isBotRunning);
           await callMachineActorJob(sender.machineKey, "release_actor", {
             profileId: sender.id,
-            resumeBot: Boolean(prep?.wasBotRunning),
+            resumeBot: shouldResumeSender,
             restoreChannel: prep?.homeChannel || null,
             currentChannel: prep?.currentChannel || null
           }, 20000).catch(() => {});
@@ -1692,9 +1731,12 @@ function createFleetZenyConsolidationService(deps = {}) {
         if (!releasedKeys.has(s.compositeKey) && prepMap.has(s.compositeKey)) {
           try {
             const p = await Promise.race([prepMap.get(s.compositeKey), sleep(1000).then(() => null)]);
+            const shouldResume = (p && typeof p.wasBotRunning === "boolean")
+              ? p.wasBotRunning
+              : Boolean(s.isBotRunning);
             await callMachineActorJob(s.machineKey, "release_actor", {
               profileId: s.id,
-              resumeBot: Boolean(p?.wasBotRunning),
+              resumeBot: shouldResume,
               restoreChannel: p?.homeChannel || null,
               currentChannel: p?.currentChannel || null
             }, 15000).catch(() => {});
@@ -1906,7 +1948,8 @@ function createFleetZenyConsolidationService(deps = {}) {
               id: g.receiver.id,
               charName: g.receiver.charName,
               zeny: g.receiver.zeny,
-              ip: g.ip
+              ip: g.ip,
+              isBotRunning: Boolean(g.receiver.isBotRunning)
             });
           }
         }
@@ -1950,7 +1993,8 @@ function createFleetZenyConsolidationService(deps = {}) {
               id: String(p.id),
               charName: String(p.charName || p.lastCharName || p.name || ""),
               zeny,
-              ip: getProfileIpFromObject(p)
+              ip: getProfileIpFromObject(p),
+              isBotRunning: Boolean(p.isBotRunning || p.liveState?.isBotRunning)
             });
           }
         }

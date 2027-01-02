@@ -53,6 +53,12 @@ const CLIENT_PROBE_JS = `(() => {
   if (window.__isHalloweenExchanging || window.__isUsingEventItems) busy.push('กำลังแลก/เปิดใช้ของกิจกรรมลอยกระทง');
   if (window.__isRentingCompanion) busy.push('กำลังเช่าสัตว์คู่หู/สัตว์ขี่กับ Healer Mira');
   if (window.__towerCarryActive || (typeof window.isInEndlessTowerMap === 'function' && window.isInEndlessTowerMap())) busy.push('กำลังลงดันหอคอยนิรันดร์');
+  if (window.__isRestocking) busy.push('กำลังเติมของ/ซื้อของใช้ในเมือง');
+  if (window.__isWalkingToStandSpot) busy.push('กำลังเดินไปจุดยืนฟาร์ม');
+  if (window.__isAutoSellingMarket) busy.push('กำลังตั้งขายของในตลาดกลางอัตโนมัติ');
+  if (window.__pmGuildBuyInFlight) busy.push('กำลังซื้อของบริจาคกิลด์ในตลาด');
+  if (window.__pmAutoCancellingMarketNow) busy.push('กำลังยกเลิกรายการขายตลาดอัตโนมัติ');
+  if (window.__pmRelistingCancelledNow) busy.push('กำลังรับของและลงขายตลาดใหม่');
   const nameEl = document.querySelector('.hud-name');
   let map = '';
   try { map = (typeof window.__getClientLiveState === 'function' && window.__getClientLiveState().map) || ''; } catch (e) {}
@@ -265,9 +271,26 @@ function createBotAutoUpdater({ loadProfiles, evalProfilePort, getGameDir, dataD
           }
           resumedAt = resumedAt || clock();
           if (clock() - resumedAt > RESUME_GRACE_MS) {
-            await evalProfilePort(p.debugPort, START_BOT_JS, 4000);
-            setClient(p, 'done', 'อัปเดตแล้ว (Manager สั่งเริ่มบอทให้)', now.version);
-            return true;
+            let startOk = false;
+            try {
+              const r1 = await evalProfilePort(p.debugPort, START_BOT_JS, 4000);
+              startOk = Boolean(r1 && r1.success && r1.result !== false);
+            } catch (_) {}
+            if (!startOk) {
+              await sleep(2000);
+              try {
+                const r2 = await evalProfilePort(p.debugPort, START_BOT_JS, 4000);
+                startOk = Boolean(r2 && r2.success && r2.result !== false);
+              } catch (_) {}
+            }
+            if (startOk) {
+              setClient(p, 'done', 'อัปเดตแล้ว (Manager สั่งเริ่มบอทให้)', now.version);
+              return true;
+            }
+            failedTargets[p.id] = { key: target.key, at: clock() };
+            persist();
+            setClient(p, 'error', 'อัปเดตแล้วแต่สั่งเริ่มบอทไม่สำเร็จ — ตรวจสอบจอนี้', now.version);
+            return false;
           }
           setClient(p, 'resuming', 'รอบอทกลับมาทำงานต่อ...');
         }
@@ -452,4 +475,4 @@ function createBotAutoUpdater({ loadProfiles, evalProfilePort, getGameDir, dataD
   return { start, handleRoute, status, isBusy: () => refreshInFlight, checkNow, retryFailed, updateCycle, _failedTargets: failedTargets };
 }
 
-module.exports = { createBotAutoUpdater };
+module.exports = { createBotAutoUpdater, CLIENT_PROBE_JS, START_BOT_JS };

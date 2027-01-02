@@ -481,7 +481,7 @@ async function fetchProfiles() {
 
         // Play alert chime if any card has humanCheck active or is in prison
         const hasActiveHumanCheck = currentProfiles.some(p => p.liveState && p.liveState.humanCheck && p.liveState.humanCheck.active);
-        const hasPrisonProfile = currentProfiles.some(p => p.liveState && typeof p.liveState.map === 'string' && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(p.liveState.map));
+        const hasPrisonProfile = currentProfiles.some(p => p.liveState && typeof p.liveState.map === 'string' && !/คุกใต้ดิน/i.test(p.liveState.map) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(p.liveState.map));
         if (hasActiveHumanCheck || hasPrisonProfile) {
           playHumanCheckAlert(hasPrisonProfile);
         }
@@ -1621,7 +1621,7 @@ function buildProfileCard(p) {
   const isBotRunning = Boolean(state && state.isBotRunning);
   const isMenuOpen = openCardMenuProfileId === p.id;
   const hasPremium = isProfilePremium(p);
-  const isJailed = Boolean(p.isJailed || (state && typeof state.map === 'string' && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(state.map)));
+  const isJailed = Boolean(p.isJailed || (state && typeof state.map === 'string' && !/คุกใต้ดิน/i.test(state.map) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(state.map)));
   const isBanned = Boolean(p.isBanned || (state && (state.accountBanned || state.screenPhase === 'account_banned')));
   const banReason = p.banReason || state?.banReason || '';
   const isPostSellOverweightStop = Boolean(state?.postSellOverweightStop || p.postSellOverweightStop);
@@ -3049,7 +3049,7 @@ const launchPopoverState = {
 function getLaunchProfileFlags(p) {
   const isBanned = Boolean(p && (p.isBanned || p.liveState?.accountBanned || p.liveState?.screenPhase === "account_banned"));
   const jailMapStr = String((p && (p.jailedMap || p.liveState?.map)) || "");
-  const isJailed = Boolean(p && (p.isJailed || /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(jailMapStr) || p.liveState?.charSelectInJail));
+  const isJailed = Boolean(p && (p.isJailed || (!/คุกใต้ดิน/i.test(jailMapStr) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(jailMapStr)) || p.liveState?.charSelectInJail));
   return { isJailed, isBanned, isBlocked: isJailed || isBanned };
 }
 
@@ -12910,7 +12910,7 @@ function isProfileOnlineForBdp(p) {
 function isProfileJailedForBdp(p) {
   if (!p) return false;
   const state = p.liveState || {};
-  return Boolean(p.isJailed || (typeof state.map === 'string' && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(state.map)));
+  return Boolean(p.isJailed || (typeof state.map === 'string' && !/คุกใต้ดิน/i.test(state.map) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(state.map)));
 }
 
 function isProfileBannedForBdp(p) {

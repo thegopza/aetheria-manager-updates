@@ -131,6 +131,11 @@ const BUSY_FLAGS = [
   '__isConsolidating',
   '__consolidationReceiverMode',
   '__consolidationPending',
+  '__isNavigating',
+  '__isWalkingToMap',
+  '__isHumanizing',
+  '__unexpectedTownWaiting',
+  '__isRecovering',
   '__isShopping',
   '__isAutoSellingNow',
   '__isManualSelling',
@@ -1255,7 +1260,9 @@ function buildDepositAndBuyCode({
 // ---------------------------------------------------------------- service factory
 
 function isJailMapName(mapName) {
-  return /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(String(mapName || ''));
+  const s = String(mapName || '');
+  if (!s || /คุกใต้ดิน/i.test(s)) return false;
+  return /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(s);
 }
 
 function normAccountKey(profile) {
@@ -2058,5 +2065,6 @@ module.exports = {
   buildMissingPreview,
   buildScanProfileCode,
   buildDepositAndBuyCode,
+  isJailMapName,
   BUSY_FLAGS
 };

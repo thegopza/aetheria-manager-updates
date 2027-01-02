@@ -36,7 +36,11 @@ const DEFAULTS = {
   selectedKidProfileIds: []
 };
 
-// Self-contained installer/upgrader (__ver: 2) for all game tabs
+// Aetheria 2.0 verified 2.5D coordinates (capital_crystal.json spawn default & endless_tower_3d.json Tower Keeper / spawn)
+const CAPITAL_GATHER_FALLBACK = { x: 3864, y: 4749 };
+const TOWER_KEEPER_FALLBACK = { x: 2995, y: 3381 };
+
+// Self-contained installer/upgrader (__ver: 3) for all game tabs
 const ENSURE_TOWER_CONTROL_JS = `(() => {
   if (typeof window.isInEndlessTowerMap !== 'function') {
     window.isInEndlessTowerMap = function() {
@@ -63,7 +67,7 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
     guarded.__pmTowerGuarded = true;
     window.sendRespawn = guarded;
   }
-  if (window.__towerCarryControl && window.__towerCarryControl.__ver >= 2) return { ok: true, alreadyLoaded: true };
+  if (window.__towerCarryControl && window.__towerCarryControl.__ver >= 3) return { ok: true, alreadyLoaded: true };
   if (window.__pmTowerCarryIntervalId) {
     try { clearInterval(window.__pmTowerCarryIntervalId); } catch (e) {}
     window.__pmTowerCarryIntervalId = null;
@@ -72,8 +76,12 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
   window.__towerCarryConfig = null;
 
   const TILE_PX = 32;
-  const DEFAULT_HOME_X = 1392;
-  const DEFAULT_HOME_Y = 1776;
+  const DEFAULT_HOME_X = 2880;
+  const DEFAULT_HOME_Y = 3418;
+  const CAPITAL_GATHER_FALLBACK_X = 3864;
+  const CAPITAL_GATHER_FALLBACK_Y = 4749;
+  const TOWER_KEEPER_FALLBACK_X = 2995;
+  const TOWER_KEEPER_FALLBACK_Y = 3381;
   const PRIEST_ANCHOR_RADIUS_TILES = 12;
   const REVIVE_MAX_RANGE_PX = 300;
   const BUFF_MAX_RANGE_PX = 272;
@@ -286,8 +294,10 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
     for (const r of radii) {
       for (let i = 0; i < 20; i++) {
         const ang = (i / 20) * Math.PI * 2;
-        const cx = Math.max(96, Math.min(2680, tx + Math.cos(ang) * r));
-        const cy = Math.max(96, Math.min(1980, ty + Math.sin(ang) * r));
+        const maxX = Math.max(2680, Math.min(5664, Math.max(tx, mx) + 800));
+        const maxY = Math.max(1980, Math.min(4192, Math.max(ty, my) + 800));
+        const cx = Math.max(96, Math.min(maxX, tx + Math.cos(ang) * r));
+        const cy = Math.max(96, Math.min(maxY, ty + Math.sin(ang) * r));
         if (isPointInDangerZone(cx, cy, 46)) continue;
         const bDist = minBossDistance(cx, cy, bosses);
         const travelDist = Math.hypot(cx - mx, cy - my);
@@ -333,8 +343,10 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
     for (const d of [115, 165, 225, 285]) {
       for (let i = 0; i < 16; i++) {
         const ang = (i / 16) * Math.PI * 2;
-        const cx = Math.max(96, Math.min(2680, mx + Math.cos(ang) * d));
-        const cy = Math.max(96, Math.min(1980, my + Math.sin(ang) * d));
+        const maxX = Math.max(2680, Math.min(5664, mx + 800));
+        const maxY = Math.max(1980, Math.min(4192, my + 800));
+        const cx = Math.max(96, Math.min(maxX, mx + Math.cos(ang) * d));
+        const cy = Math.max(96, Math.min(maxY, my + Math.sin(ang) * d));
         if (isPointInDangerZone(cx, cy, 48)) continue;
         const bDist = minBossDistance(cx, cy, bosses);
         const homeDist = Math.hypot(cx - towerRuntime.homeAnchor.x, cy - towerRuntime.homeAnchor.y);
@@ -604,7 +616,7 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
   }, 120);
 
   window.__towerCarryControl = {
-    __ver: 2,
+    __ver: 3,
     getAvailableSkills() {
       const live = typeof window.getLiveCharacterData === 'function' ? window.getLiveCharacterData(true) : window.__latestCharacterData;
       const cat = window.__skillCatalog;
@@ -707,7 +719,7 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
       }
       return { ok: true, active: window.__towerCarryActive, role: cfg.role || null };
     },
-    async recallToCapital(gatherX = 1480, gatherY = 1480, targetChannel = null) {
+    async recallToCapital(gatherX = null, gatherY = null, targetChannel = null) {
       const room = getActiveRoom();
       if (!room || !room.state) return { ok: false, error: 'not-in-game' };
       ensureRoomHooks(room);
@@ -722,13 +734,25 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
         room.send('respawn', { to: 'capital' });
         return { ok: true, action: 'respawn-capital' };
       }
+      const findTowerKeeper = () => {
+        if (!room.state || !room.state.npcs || typeof room.state.npcs.forEach !== 'function') return null;
+        let found = null;
+        room.state.npcs.forEach((n, k) => {
+          if (!found && n && (Number(n.npcId) === 222 || /Tower\\s*Keeper/i.test(String(n.name || '')))) {
+            found = { key: k, x: Number(n.x), y: Number(n.y) };
+          }
+        });
+        return found;
+      };
       const mapName = String(room.state.displayName || '');
       const inTower = typeof window.isInEndlessTowerMap === 'function' && window.isInEndlessTowerMap();
       const inCapital = /เมืองหลวง|โซลเฮเวน/i.test(mapName) && !inTower;
       if (!inCapital) {
         if (inTower && room.state.npcs) {
-          let keeperKey = null, kx = 1478, ky = 1734;
-          room.state.npcs.forEach((n, k) => { if (n && n.name === 'Tower Keeper') { keeperKey = k; kx = n.x; ky = n.y; } });
+          const keeper = findTowerKeeper();
+          const keeperKey = keeper ? keeper.key : null;
+          const kx = (keeper && Number.isFinite(keeper.x)) ? keeper.x : TOWER_KEEPER_FALLBACK_X;
+          const ky = (keeper && Number.isFinite(keeper.y)) ? keeper.y : TOWER_KEEPER_FALLBACK_Y;
           if (keeperKey && me) {
             const d = Math.hypot((me.x || 0) - kx, (me.y || 0) - ky);
             if (d > 110) room.send('move_to', { x: Math.round(kx - 32), y: Math.round(ky + 16), auto: false });
@@ -749,12 +773,25 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
         room.send('channel_switch', { channel: Number(targetChannel) });
         return { ok: true, action: 'switching-channel', inCapital: true, channel: room.state.channel };
       }
-      const dist = me ? Math.hypot((me.x || 0) - gatherX, (me.y || 0) - gatherY) : 999;
-      if (dist > 96) {
-        room.send('move_to', { x: Math.round(gatherX), y: Math.round(gatherY), auto: false });
-        return { ok: true, action: 'walking-to-gather', inCapital: true, dist: Math.round(dist) };
+      const hasExplicitGather = Number.isFinite(Number(gatherX)) && Number.isFinite(Number(gatherY)) && gatherX !== null && gatherY !== null;
+      let targetX = hasExplicitGather ? Number(gatherX) : null;
+      let targetY = hasExplicitGather ? Number(gatherY) : null;
+      if (targetX === null || targetY === null) {
+        const liveKeeper = findTowerKeeper();
+        if (liveKeeper && Number.isFinite(liveKeeper.x) && Number.isFinite(liveKeeper.y)) {
+          targetX = Math.round(liveKeeper.x);
+          targetY = Math.round(liveKeeper.y);
+        } else {
+          targetX = CAPITAL_GATHER_FALLBACK_X;
+          targetY = CAPITAL_GATHER_FALLBACK_Y;
+        }
       }
-      return { ok: true, action: 'ready-at-gather', inCapital: true, dist: Math.round(dist), x: Math.round(me.x), y: Math.round(me.y), channel: room.state.channel };
+      const dist = me ? Math.hypot((me.x || 0) - targetX, (me.y || 0) - targetY) : 999;
+      if (dist > 96) {
+        room.send('move_to', { x: Math.round(targetX), y: Math.round(targetY), auto: false });
+        return { ok: true, action: 'walking-to-gather', inCapital: true, dist: Math.round(dist), x: Math.round(targetX), y: Math.round(targetY), channel: room.state.channel };
+      }
+      return { ok: true, action: 'ready-at-gather', inCapital: true, dist: Math.round(dist), x: Math.round(me ? me.x : targetX), y: Math.round(me ? me.y : targetY), channel: room.state.channel };
     },
     async resetAndEnterTower(isLeader, shouldReset = true) {
       const room = getActiveRoom();
@@ -773,7 +810,7 @@ const ENSURE_TOWER_CONTROL_JS = `(() => {
       return { ok: true, resetSent: doReset, enterSent: Boolean(isLeader) };
     }
   };
-  return { ok: true, installed: true, ver: 2 };
+  return { ok: true, installed: true, ver: 3 };
 })()`;
 
 function sanitizeSettings(s) {
@@ -834,7 +871,7 @@ function createTowerCarryService(opts) {
     clearedFloor: 0,
     currentBatchKidIds: [],
     completedKidIds: [],
-    gatherCoords: { x: 1480, y: 1480, channel: null },
+    gatherCoords: { x: CAPITAL_GATHER_FALLBACK.x, y: CAPITAL_GATHER_FALLBACK.y, channel: null },
     phaseEnteredAt: 0,
     lastEnterSentAt: 0,
     logs: []
@@ -1077,14 +1114,14 @@ function createTowerCarryService(opts) {
     // STAGE 2: RECALL_AND_GATHER (เรียกกลับเมืองหลวงโซลเฮเวน + ย้ายแนล + เดินมารวมกันในระยะ 15 ช่อง + ชวนตี้)
     // -----------------------------------------------------------------
     if (state.phase === 'RECALL_AND_GATHER') {
-      const dmgRes = await evalControl(dmgProfile, `window.__towerCarryControl.recallToCapital(1480, 1480, null)`, 7000);
+      const dmgRes = await evalControl(dmgProfile, `window.__towerCarryControl.recallToCapital(null, null, null)`, 7000);
       if (!dmgRes || !dmgRes.inCapital) {
         state.statusText = `กำลังนำหัวตี้ (${dmgName}) กลับเมืองหลวงโซลเฮเวน...`;
         return;
       }
       const targetCh = dmgRes.channel || (dmgSnap && dmgSnap.channel) || 1;
-      const gatherX = dmgRes.x || 1480;
-      const gatherY = dmgRes.y || 1480;
+      const gatherX = Number.isFinite(dmgRes.x) ? dmgRes.x : CAPITAL_GATHER_FALLBACK.x;
+      const gatherY = Number.isFinite(dmgRes.y) ? dmgRes.y : CAPITAL_GATHER_FALLBACK.y;
       state.gatherCoords = { x: gatherX, y: gatherY, channel: targetCh };
 
       const recallResults = await Promise.all(
@@ -1201,8 +1238,8 @@ function createTowerCarryService(opts) {
     // STAGE 5: EXITING_TOWER (ออกจากหอคอย -> วนซ้ำต่อเนื่อง หรือ เช็คโควต้า 3/3 เปลี่ยนชุดเด็ก)
     // -----------------------------------------------------------------
     if (state.phase === 'EXITING_TOWER') {
-      const gatherX = state.gatherCoords.x || 1480;
-      const gatherY = state.gatherCoords.y || 1480;
+      const gatherX = Number.isFinite(state.gatherCoords.x) ? state.gatherCoords.x : CAPITAL_GATHER_FALLBACK.x;
+      const gatherY = Number.isFinite(state.gatherCoords.y) ? state.gatherCoords.y : CAPITAL_GATHER_FALLBACK.y;
       const targetCh = state.gatherCoords.channel || null;
 
       await Promise.all(allBatchProfiles.map(p => evalControl(p, `window.__towerCarryControl.recallToCapital(${gatherX}, ${gatherY}, ${targetCh})`, 7000)));

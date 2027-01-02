@@ -693,7 +693,7 @@ function createDiscordBotService({ dataDir, loadProfiles, evalProfilePort, focus
           const mapNow = (typeof window.getCurrentMapName === 'function' ? window.getCurrentMapName() : '')
             || (typeof window.getLiveCharacterData === 'function' ? (window.getLiveCharacterData()?.map || '') : '')
             || (window.__latestCharacterData?.map || '');
-          const inJail = /คุก|jail|prison/i.test(String(mapNow || ''));
+          const inJail = !/คุกใต้ดิน/i.test(String(mapNow || '')) && /คุก|เรือนจำ|\\bprison\\b|\\bjail\\b/i.test(String(mapNow || ''));
           if (!hc) return { stillOpen: false, inJail, solved: window.__lastHumanCheckSolved || null };
           const metaEl = hc.querySelector('.human-check-meta');
           const rawMetaText = (metaEl && typeof metaEl.innerText === 'string') ? metaEl.innerText.trim() : '';
@@ -1612,13 +1612,13 @@ function createDiscordBotService({ dataDir, loadProfiles, evalProfilePort, focus
                     || (window.__latestCharacterData?.map || '');
                   return {
                     stillOpen: !!document.querySelector('.human-check'),
-                    inJail: /คุก|jail|prison/i.test(String(mapNow || '')),
+                    inJail: !/คุกใต้ดิน/i.test(String(mapNow || '')) && /คุก|เรือนจำ|\\bprison\\b|\\bjail\\b/i.test(String(mapNow || '')),
                     solved: window.__lastHumanCheckSolved || null
                   };
                 })()`);
                 const st = probe && probe.result ? probe.result : null;
                 if (st?.solved?.manual || trackedCheck.solvedManually) return;
-                const jailedNow = Boolean(st?.inJail || /คุก|jail|prison/i.test(String(profile.liveState?.map || '')));
+                const jailedNow = Boolean(st?.inJail || (!/คุกใต้ดิน/i.test(String(profile.liveState?.map || '')) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(String(profile.liveState?.map || ''))));
                 if (st && !st.stillOpen && jailedNow) {
                   const failedSolved = isSolvedForCurrentCheck(st.solved) ? st.solved : lastAttemptedSolved;
                   if (failedSolved) {
@@ -1675,7 +1675,7 @@ function createDiscordBotService({ dataDir, loadProfiles, evalProfilePort, focus
                   || (window.__latestCharacterData?.map || '');
                 return {
                   stillOpen: !!hc,
-                  inJail: /คุก|jail|prison/i.test(String(mapNow || '')),
+                  inJail: !/คุกใต้ดิน/i.test(String(mapNow || '')) && /คุก|เรือนจำ|\\bprison\\b|\\bjail\\b/i.test(String(mapNow || '')),
                   metaText,
                   solved: window.__lastHumanCheckSolved || null
                 };
@@ -1691,7 +1691,7 @@ function createDiscordBotService({ dataDir, loadProfiles, evalProfilePort, focus
                 if (st.metaText) metaText = st.metaText;
               }
               if (st && !st.stillOpen) {
-                const jailedNow = Boolean(st.inJail || /คุก|jail|prison/i.test(String(profile.liveState?.map || '')));
+                const jailedNow = Boolean(st.inJail || (!/คุกใต้ดิน/i.test(String(profile.liveState?.map || '')) && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(String(profile.liveState?.map || ''))));
                 if (jailedNow) {
                   const failedSolved = validSolved || lastAttemptedSolved;
                   if (failedSolved) {

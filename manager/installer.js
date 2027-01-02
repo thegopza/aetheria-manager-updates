@@ -9,7 +9,7 @@ const https = require('https');
 const LOADER_PACKAGE = {
     name: 'aetheria-launcher',
     productName: 'Aetheria Online',
-    version: '1.0.7',
+    version: '1.0.8',
     description: 'Aetheria Online for Windows + PmheeAether Auto-Injector',
     main: 'main.js',
     private: true

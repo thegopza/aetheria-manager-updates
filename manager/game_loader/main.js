@@ -307,20 +307,40 @@ function startDebugServer(port = DEBUG_PORT) {
         const nameEl = document.querySelector('.hud-name');
         const classEl = document.querySelector('.hud-class');
         const levelsEl = document.querySelector('.hud-levels');
-        const hpBar = document.querySelector('.bar-fill.bar-hp')?.closest('.bar');
-        const hpText = hpBar?.querySelector('.bar-num')?.innerText?.trim() || null;
-        const spBar = document.querySelector('.bar-fill.bar-sp')?.closest('.bar');
-        const spText = spBar?.querySelector('.bar-num')?.innerText?.trim() || null;
-        let hpCurrent = null, hpMax = null;
-        if (hpText) {
-          const m = hpText.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
-          if (m) { hpCurrent = Number(m[1]); hpMax = Number(m[2]); }
-        }
-        let spCurrent = null, spMax = null;
-        if (spText) {
-          const m = spText.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
-          if (m) { spCurrent = Number(m[1]); spMax = Number(m[2]); }
-        }
+        const readVital = (nxSel, classicFillSel) => {
+          const nxEl = document.querySelector(nxSel);
+          if (nxEl) {
+            const nowAttr = nxEl.getAttribute('aria-valuenow');
+            const maxAttr = nxEl.getAttribute('aria-valuemax');
+            if (nowAttr !== null && maxAttr !== null && nowAttr !== '' && maxAttr !== '' && !isNaN(Number(nowAttr)) && !isNaN(Number(maxAttr)) && Number(maxAttr) > 0) {
+              const cur = Number(nowAttr), max = Number(maxAttr);
+              return { cur, max, text: cur + ' / ' + max };
+            }
+            const rawText = String(nxEl.textContent || nxEl.innerText || '').replace(/\\s+/g, ' ').trim();
+            const m = rawText.match(/([\\d,]+)\\s*\\/\\s*([\\d,]+)/);
+            if (m) {
+              const cur = Number(m[1].replace(/,/g, ''));
+              const max = Number(m[2].replace(/,/g, ''));
+              if (!isNaN(cur) && !isNaN(max)) return { cur, max, text: cur + ' / ' + max };
+            }
+          }
+          const bar = document.querySelector(classicFillSel)?.closest('.bar');
+          const numEl = bar?.querySelector('.bar-num');
+          const txt = String(numEl?.innerText || numEl?.textContent || '').trim() || null;
+          if (txt) {
+            const m = txt.match(/([\\d,]+)\\s*\\/\\s*([\\d,]+)/);
+            if (m) {
+              const cur = Number(m[1].replace(/,/g, ''));
+              const max = Number(m[2].replace(/,/g, ''));
+              if (!isNaN(cur) && !isNaN(max)) return { cur, max, text: txt };
+            }
+          }
+          return { cur: null, max: null, text: txt };
+        };
+        const hpInfo = readVital('.nx-vitals .nx-bar.hp, .nx-bar.hp', '.bar-fill.bar-hp');
+        const spInfo = readVital('.nx-vitals .nx-bar.sp, .nx-bar.sp', '.bar-fill.bar-sp');
+        const hpCurrent = hpInfo.cur, hpMax = hpInfo.max, hpText = hpInfo.text;
+        const spCurrent = spInfo.cur, spMax = spInfo.max, spText = spInfo.text;
         let mapName = null;
         const footer = document.querySelector('.minimap-footer');
         if (footer) {

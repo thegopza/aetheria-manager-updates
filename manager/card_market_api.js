@@ -32,7 +32,13 @@ function normMapName(s) {
 }
 
 function isTownMapName(s) {
-  return /เมืองหลวง|โซลเฮเวน|ตลาดคาราวาน/i.test(String(s || ''));
+  return /เมืองหลวง|โซลเฮเวน|ตลาดคาราวาน|crystal_hall|นครหลวงรูน|ท่าเรือรูน|เมืองฟ้าเอเธเรีย|soulhaven/i.test(String(s || ''));
+}
+
+function isJailMapName(mapName) {
+  const s = String(mapName || '');
+  if (!s || /คุกใต้ดิน/i.test(s)) return false;
+  return /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(s);
 }
 
 const MAP_LEVEL_LABELS = {
@@ -1405,7 +1411,7 @@ function createCardMarketService({
         jobLv: (live && live.jobLv) || p.jobLv || 0,
         online,
         inGame: Boolean(online && (!live.screenPhase || live.screenPhase === 'in_game')),
-        isJailed: Boolean(p.isJailed || (live && typeof live.map === 'string' && /คุก|เรือนจำ|\bprison\b|\bjail\b/i.test(live.map))),
+        isJailed: Boolean(p.isJailed || (live && typeof live.map === 'string' && isJailMapName(live.map))),
         isBotRunning: Boolean(live && (live.isBotRunning || live.botRunning)),
         currentMap,
         targetMap,
@@ -1689,5 +1695,7 @@ module.exports = {
   ensureCardsInProfileAutoSellStore,
   buildEnsureCardAutoSellSnippet,
   migrateCorruptedCardSellModesOnce,
-  buildHealCardSellModeSnippet
+  buildHealCardSellModeSnippet,
+  isTownMapName,
+  isJailMapName
 };

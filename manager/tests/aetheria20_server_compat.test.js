@@ -662,13 +662,26 @@ test('game_loader/main.js /api/state fallback reads UI 2.0 .nx-vitals and hidden
 });
 
 // ============================================================================
-// 8. index.html cache-bust & update_log.js v4.63.32 Rule 2.1 compliance
+// 8. index.html cache-bust & update_log.js v4.63.32+ Rule 2.1 compliance
 // ============================================================================
-test('index.html bumps app.js & update_log.js to v4.63.32 and update_log.js complies with Rule 2.1', () => {
-  assert.match(indexHtmlSrc, /<script src="app\.js\?v=4\.63\.32"><\/script>/);
-  assert.match(indexHtmlSrc, /<script src="update_log\.js\?v=4\.63\.32"><\/script>/);
+test('index.html bumps app.js & update_log.js (>= v4.63.32) and update_log.js complies with Rule 2.1', () => {
+  const cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number);
+    const pb = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da !== db) return da - db;
+    }
+    return 0;
+  };
 
-  // Load update_log.js and inspect top entry
+  assert.match(indexHtmlSrc, /<script src="app\.js\?v=4\.63\.32"><\/script>/);
+  const htmlLogVerMatch = indexHtmlSrc.match(/<script src="update_log\.js\?v=(\d+\.\d+\.\d+(?:\.\d+)?)"><\/script>/);
+  assert.ok(htmlLogVerMatch, 'index.html must include cache-busted update_log.js');
+  assert.ok(cmpVer(htmlLogVerMatch[1], '4.63.32') >= 0, 'update_log.js ?v= must be >= 4.63.32');
+
+  // Load update_log.js and inspect top entry + v4.63.32 entry
   const exposed = {};
   const sandbox = {
     window: exposed,
@@ -691,18 +704,25 @@ test('index.html bumps app.js & update_log.js to v4.63.32 and update_log.js comp
   assert.ok(Array.isArray(logs) && logs.length > 0);
 
   const latest = logs[0];
-  assert.equal(latest.version, 'v4.63.32');
+  assert.equal(latest.version, `v${htmlLogVerMatch[1]}`, 'index.html update_log.js ?v= must match UPDATE_LOGS[0].version');
   assert.ok(typeof latest.date === 'string' && latest.date.length > 0);
-  assert.ok(typeof latest.title === 'string' && latest.title.includes('Aetheria 2.0'));
-  assert.ok(Array.isArray(latest.features) && latest.features.length >= 3);
-  assert.ok(Array.isArray(latest.fixes) && latest.fixes.length >= 4);
+  assert.ok(typeof latest.title === 'string' && latest.title.length > 0);
+  assert.ok(Array.isArray(latest.features) && latest.features.length > 0);
+  assert.ok(Array.isArray(latest.fixes) && latest.fixes.length > 0);
 
-  const combined = [latest.title, ...latest.features, ...latest.fixes].join('\n');
-  assert.match(combined, /Aetheria 2\.0/);
-  assert.match(combined, /2\.5D/);
-  assert.match(combined, /Valkyrie/);
-  assert.match(combined, /แฟ้มการ์ด/);
-  assert.match(combined, /คุกใต้ดินรูน/);
+  const v32 = logs.find(e => e.version === 'v4.63.32');
+  assert.ok(v32, 'v4.63.32 entry must exist in UPDATE_LOGS');
+  assert.ok(typeof v32.date === 'string' && v32.date.length > 0);
+  assert.ok(typeof v32.title === 'string' && v32.title.includes('Aetheria 2.0'));
+  assert.ok(Array.isArray(v32.features) && v32.features.length >= 3);
+  assert.ok(Array.isArray(v32.fixes) && v32.fixes.length >= 4);
+
+  const combined32 = [v32.title, ...v32.features, ...v32.fixes].join('\n');
+  assert.match(combined32, /Aetheria 2\.0/);
+  assert.match(combined32, /2\.5D/);
+  assert.match(combined32, /Valkyrie/);
+  assert.match(combined32, /แฟ้มการ์ด/);
+  assert.match(combined32, /คุกใต้ดินรูน/);
 
   // Rule 2.1: ZERO code names, file names, function names, variable names, CSS selectors, API paths, or packet names
   const forbiddenCodePatterns = [
@@ -714,7 +734,10 @@ test('index.html bumps app.js & update_log.js to v4.63.32 and update_log.js comp
     /\/api\/|\/maps\/|\/assets\//,
     /\(\)/
   ];
-  for (const pat of forbiddenCodePatterns) {
-    assert.doesNotMatch(combined, pat, `update_log.js v4.63.32 violated Rule 2.1 (matched ${pat})`);
+  for (const entry of [latest, v32]) {
+    const combined = [entry.title, ...entry.features, ...entry.fixes].join('\n');
+    for (const pat of forbiddenCodePatterns) {
+      assert.doesNotMatch(combined, pat, `update_log.js ${entry.version} violated Rule 2.1 (matched ${pat})`);
+    }
   }
 });
